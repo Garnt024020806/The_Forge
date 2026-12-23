@@ -44,7 +44,7 @@ end
 function Compat.detect(env)
     env = env or getfenv(0)
     local raw = function(name)
-        return rawget(env, name) or rawget(_G, name)
+        return env[name] or _G[name]
     end
 
     local httpTbl = raw("http")

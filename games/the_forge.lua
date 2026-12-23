@@ -22,6 +22,7 @@ local CONFIG = table.freeze({
         raidPlaceId = RAID_PLACE,
         mineArg = "Pickaxe",
         weaponArg = "Weapon",
+        weaponToolName = "Weapon",
         portalArg = "PortalTool",
     }),
     tuning = table.freeze({

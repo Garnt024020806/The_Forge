@@ -3,7 +3,7 @@ local USER = "Garnt024020806"
 local REPO = "The_Forge"
 local BRANCH = "beta"
 local BASE = string.format("https://raw.githubusercontent.com/%s/%s/%s/", USER, REPO, BRANCH)
-local VERSION = "1.0.1"
+local VERSION = "1.0.4"
 
 -- กันรันซ้อน: เจอตัวเก่ารันอยู่ให้เก็บกวาดครบก่อนเริ่มใหม่
 local GLOBAL_KEY = "_g_forge_hub_rt"

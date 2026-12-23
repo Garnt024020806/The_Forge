@@ -111,6 +111,7 @@ return {
     sellDone = "Sold items successfully.",
     sellNothing = "No matching items to sell.",
     sellFailed = "Could not sell. Game remote did not respond.",
+    sellStashUnavailable = "Could not read your bag. Open it and try again.",
     sellNoRarity = "Pick at least one rarity to sell first.",
     sellBusy = "Another action is running. Wait a moment.",
     sellDryRun = "Test mode: would sell %d item(s).",

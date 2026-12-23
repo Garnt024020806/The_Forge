@@ -3,11 +3,15 @@ local Players = game:GetService("Players")
 
 local Sell = {}
 
+local STASH_MENU_KEYWORDS = { "menu", "เมนู" }
+local STASH_TAB_KEYWORDS = { "stash", "กระเป๋า", "inventory" }
+
 function Sell.create(mineApi, data)
     local lp = Players.LocalPlayer
     local sellRarities = (data and data.SELL_RARITIES) or {}
     local sellBusy = false
     local sellUiRunning = false
+    local sellOwner = nil
     local lastSellAt = 0
     local activeCtx = nil
     local statusCallback = nil
@@ -144,6 +148,86 @@ function Sell.create(mineApi, data)
         return items
     end
 
+    local function findStashButton(pg, gui, keywords)
+        local hub = pg:FindFirstChild("GarntForgeHub")
+        for _, d in ipairs(pg:GetDescendants()) do
+            if d:IsA("GuiButton") and gui.guiShown(d) and not (hub and d:IsDescendantOf(hub)) then
+                local texts = { d.Name }
+                if d:IsA("TextButton") then
+                    texts[2] = tostring(d.Text or "")
+                end
+                for _, ch in ipairs(d:GetDescendants()) do
+                    if ch:IsA("TextLabel") or ch:IsA("TextButton") then
+                        texts[#texts + 1] = tostring(ch.Text or "")
+                    end
+                end
+                for i = 1, #texts do
+                    local low = texts[i]:lower()
+                    for k = 1, #keywords do
+                        if low:find(keywords[k], 1, true) then return d end
+                    end
+                end
+            end
+        end
+        return nil
+    end
+
+    local function clickStashButton(ctx, btn)
+        if not ctx.isAlive() then return false end
+        if ctx.store:get("dryRun") == true then return false end
+        local gui = ctx.gameUi
+        if not gui or not btn or not btn.Parent then return false end
+        if gui.guiSignalClick(btn) then return true end
+        if not ctx.isAlive() or ctx.store:get("dryRun") == true then return false end
+        return gui.guiClick(btn) == true
+    end
+
+    -- เกมอัปเดตรายการของเมื่อเปิดกระเป๋า จึงต้องเปิดผ่านปุ่มของเกม
+    local function ensureStashOpen(ctx)
+        local gui = ctx.gameUi
+        if not gui then return false end
+        local stash = stashFrame()
+        if stash and stash.Parent and gui.guiShown(stash) then return true end
+        local pg = lp:FindFirstChildOfClass("PlayerGui")
+        if not pg then return false end
+
+        local timeout = tonumber(ctx.store:get("sellTimeout")) or 3
+        local deadline = os.clock() + math.max(0, timeout)
+        local clickedMenu, clickedStash, opened = false, false, false
+
+        while os.clock() < deadline do
+            if not ctx.isAlive() or ctx.store:get("dryRun") == true then return false end
+            if not stash or not stash.Parent then
+                stash = stashFrame()
+            end
+            if stash and stash.Parent and gui.guiShown(stash) then
+                -- ให้ controller ของเกมอัปเดตรายการก่อนจะอ่าน
+                if opened then task.wait() end
+                return true
+            end
+            -- เมนูถือว่าเปิดแล้วเมื่อกรอบแม่ของ Stash แสดงอยู่ แม้แท็บกระเป๋ายังซ่อน
+            local menuOpen = stash ~= nil and stash.Parent ~= nil and gui.guiShown(stash.Parent)
+            if not menuOpen then
+                if not clickedMenu then
+                    local btn = findStashButton(pg, gui, STASH_MENU_KEYWORDS)
+                        or findStashButton(pg, gui, STASH_TAB_KEYWORDS)
+                    if btn and clickStashButton(ctx, btn) then
+                        clickedMenu = true
+                        opened = true
+                    end
+                end
+            elseif not clickedStash then
+                local btn = findStashButton(pg, gui, STASH_TAB_KEYWORDS)
+                if btn and clickStashButton(ctx, btn) then
+                    clickedStash = true
+                    opened = true
+                end
+            end
+            task.wait(0.1)
+        end
+        return false
+    end
+
     local function setSellStatus(ctx, key, ...)
         local txt = ctx.lang.T(key, ...)
         if statusCallback then pcall(statusCallback, txt) end
@@ -190,9 +274,20 @@ function Sell.create(mineApi, data)
         end
 
         sellBusy = true
+        sellOwner = ctx
+        sellUiRunning = true
         lastSellAt = ctx.movement.wallNow()
 
         local okRun, errRun = pcall(function()
+            if store:get("dryRun") ~= true then
+                local opened = ensureStashOpen(ctx)
+                if not ctx.isAlive() then return end
+                if not opened and store:get("dryRun") ~= true then
+                    ctx.log:warn("sell", "stash_unavailable", {})
+                    setSellStatus(ctx, "sellStashUnavailable")
+                    return
+                end
+            end
             local items = readStashItems()
             local keep = math.max(0, math.floor(tonumber(store:get("keepOre")) or 0))
             local perOre, order = {}, {}
@@ -250,6 +345,18 @@ function Sell.create(mineApi, data)
             local sold = false
 
             for i = 1, #candidates do
+                if not ctx.isAlive() then return end
+                if store:get("dryRun") == true then
+                    ctx.log:logDecision("sell", "batch", "dry_run", "จะขาย " .. tostring(total) .. " ชิ้น")
+                    setSellStatus(ctx, "sellDryRun", total)
+                    return
+                end
+                local stash = stashFrame()
+                if not stash or not ctx.gameUi.guiShown(stash) then
+                    ctx.log:warn("sell", "stash_closed", {})
+                    setSellStatus(ctx, "sellStashUnavailable")
+                    return
+                end
                 local def = candidates[i]
                 local rf = ctx.gameDef.findRemote(def.service, def.name)
                 if rf then
@@ -291,6 +398,7 @@ function Sell.create(mineApi, data)
 
         sellUiRunning = false
         sellBusy = false
+        if sellOwner == ctx then sellOwner = nil end
 
         if not okRun then
             ctx.log:error("sell", "run_error", { err = tostring(errRun) })
@@ -316,6 +424,12 @@ function Sell.create(mineApi, data)
     end
 
     local function disable()
+        -- งานขายที่กดเองไม่ได้ถูกยกเลิกพร้อมสวิตช์ จึงล้างเฉพาะงานของฟีเจอร์
+        if activeCtx ~= nil and sellOwner == activeCtx then
+            sellUiRunning = false
+            sellBusy = false
+            sellOwner = nil
+        end
         activeCtx = nil
     end
 

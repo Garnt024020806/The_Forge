@@ -209,7 +209,9 @@ function Movement.new(ctx)
 
     local function heldToolMatches(wantPickaxe)
         local t = getHeldTool()
-        return t ~= nil and isPickaxeTool(t) == wantPickaxe
+        if not t then return false end
+        if wantPickaxe then return isPickaxeTool(t) end
+        return t.Name == targetCfg.weaponToolName
     end
 
     local function equipTool(t, delaySec)
@@ -247,10 +249,10 @@ function Movement.new(ctx)
     end
 
     local function equipWeapon()
-        if equipHotbar(2, false) then return true end
+        if heldToolMatches(false) then return true end
         local tools = allTools()
         for i = 1, #tools do
-            if not isPickaxeTool(tools[i]) and equipTool(tools[i], 0.15) then return true end
+            if tools[i].Name == targetCfg.weaponToolName and equipTool(tools[i], 0.15) then return true end
         end
         return false
     end
