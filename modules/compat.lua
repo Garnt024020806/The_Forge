@@ -65,6 +65,7 @@ function Compat.detect(env)
         firesignal = pick(raw("firesignal")),
         getconnections = pick(raw("getconnections")),
         fireclickdetector = pick(raw("fireclickdetector")),
+        fireproximityprompt = pick(raw("fireproximityprompt")),
         hookfunction = pick(raw("hookfunction")),
         hookmetamethod = pick(raw("hookmetamethod")),
         restorefunction = pick(raw("restorefunction")),

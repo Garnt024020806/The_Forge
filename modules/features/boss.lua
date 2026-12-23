@@ -35,7 +35,21 @@ end
 local function partOf(node)
     if not node then return nil end
     if node:IsA("BasePart") then return node end
-    if node:IsA("Model") and node.PrimaryPart then return node.PrimaryPart end
+    if node:IsA("Model") then
+        if node.PrimaryPart then return node.PrimaryPart end
+        return node:FindFirstChildWhichIsA("BasePart", true)
+    end
+    -- จุดสร้างห้องของเกาะ 3 และ 4 เป็น Attachment อยู่ในชิ้นส่วนหลัก ให้ใช้ชิ้นส่วนแม่แทน
+    local cur = node.Parent
+    for _ = 1, 6 do
+        if not cur then break end
+        if cur:IsA("BasePart") then return cur end
+        if cur:IsA("Model") then
+            if cur.PrimaryPart then return cur.PrimaryPart end
+            return cur:FindFirstChildWhichIsA("BasePart", true)
+        end
+        cur = cur.Parent
+    end
     return node:FindFirstChildWhichIsA("BasePart", true)
 end
 
@@ -450,7 +464,12 @@ function Boss.create(data)
                     local p = partOf(node)
                     if p then
                         gatePart = p
-                        gateGoal = p.Position + Vector3.new(0, tuning.bossGateHeight or 3, 0)
+                        local anchorPos = p.Position
+                        if node and node:IsA("Attachment") then
+                            local okW, wp = pcall(function() return node.WorldPosition end)
+                            if okW and typeof(wp) == "Vector3" then anchorPos = wp end
+                        end
+                        gateGoal = anchorPos + Vector3.new(0, tuning.bossGateHeight or 3, 0)
                     end
                 end
                 if not gatePart or not gateGoal then

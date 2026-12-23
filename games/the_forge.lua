@@ -72,6 +72,47 @@ local REMOTES = table.freeze({
     guildLeave = table.freeze({ service = "GuildService", name = "LeaveIsland", feature = "guildBoss" }),
     guildSummon = table.freeze({ service = "GuildService", name = "SummonBoss", feature = "guildBoss" }),
     proximityFunctional = table.freeze({ service = "ProximityService", name = "Functionals", feature = "guildBoss" }),
+
+    -- ชื่อด้านล่างมาจากสคริปต์เก่า ยังไม่ยืนยันในเกม ถ้าเกมเปลี่ยนชื่อแก้ที่หน้านี้จุดเดียว
+    toolStartBlock = table.freeze({ service = "ToolService", name = "StartBlock", feature = "parry" }),
+    toolStopBlock = table.freeze({ service = "ToolService", name = "StopBlock", feature = "parry" }),
+    forgeStart = table.freeze({ service = "ForgeService", name = "StartForge", feature = "forge" }),
+    forgeSequence = table.freeze({ service = "ForgeService", name = "ChangeSequence", feature = "forge" }),
+    forgeProximity = table.freeze({ service = "ProximityService", name = "Forge", feature = "forge" }),
+    dungeonChooseTier = table.freeze({ service = "DungeonService", name = "ChooseTier", feature = "dungeon" }),
+    dungeonEnter = table.freeze({ service = "DungeonService", name = "Enter", feature = "dungeon" }),
+    matchSearch = table.freeze({ service = "MatchmakingService", name = "Search", feature = "matchmaking" }),
+    matchRespond = table.freeze({ service = "MatchmakingService", name = "Respond", feature = "matchmaking" }),
+    matchGetState = table.freeze({ service = "MatchmakingService", name = "GetState", feature = "matchmaking" }),
+    raidVote = table.freeze({ service = "RaidService", name = "Vote", feature = "dungeon" }),
+    raidRevive = table.freeze({ service = "RaidService", name = "Revive", feature = "dungeon" }),
+    raidGetVotes = table.freeze({ service = "RaidService", name = "GetVotes", feature = "dungeon" }),
+    raidSkipCutscene = table.freeze({ service = "RaidService", name = "SkipCutscene", feature = "dungeon" }),
+    raidLeave = table.freeze({ service = "RaidService", name = "GoToIsland", feature = "dungeon" }),
+    abyssEnter = table.freeze({ service = "AbyssService", name = "Enter", feature = "raid" }),
+    abyssLeave = table.freeze({ service = "AbyssService", name = "Leave", feature = "raid" }),
+    abyssPickCard = table.freeze({ service = "AbyssService", name = "PickCard", feature = "raid" }),
+    abyssReroll = table.freeze({ service = "AbyssService", name = "RerollCards", feature = "raid" }),
+    abyssGetInfo = table.freeze({ service = "AbyssService", name = "GetInfo", feature = "raid" }),
+})
+
+-- remote ของระบบรับรางวัล (auto claim) แยกไว้ให้อ่านง่าย
+local CLAIM_REMOTES = table.freeze({
+    codex = table.freeze({ service = "CodexService", name = "ClaimAll" }),
+    mailList = table.freeze({ service = "MailService", name = "GetMailbox" }),
+    mailClaim = table.freeze({ service = "MailService", name = "Claim" }),
+    level = table.freeze({ service = "LevelRewardsService", name = "ClaimAll" }),
+    medalCheck = table.freeze({ service = "MedalQuestService", name = "Check" }),
+    medalClaim = table.freeze({ service = "MedalQuestService", name = "Claim" }),
+    questClaim = table.freeze({ service = "QuestBoardService", name = "ClaimQuest" }),
+    chestClaim = table.freeze({ service = "QuestBoardService", name = "ClaimChest" }),
+    daily = table.freeze({ service = "DailyLoginService", name = "Claim" }),
+    altarOffer = table.freeze({ service = "TwilightAltarService", name = "Offer" }),
+    altarClaim = table.freeze({ service = "TwilightAltarService", name = "ClaimDaily" }),
+    groupCheck = table.freeze({ service = "GroupRewardService", name = "Check" }),
+    groupClaim = table.freeze({ service = "GroupRewardService", name = "Claim" }),
+    returningQuest = table.freeze({ service = "ReturningEventService", name = "ClaimQuest" }),
+    returningTier = table.freeze({ service = "ReturningEventService", name = "ClaimTier" }),
 })
 
 -- เส้นทางสำคัญในแผนที่แต่ละเกาะ (สำหรับตัวตรวจสุขภาพตอนเปิด)
@@ -87,6 +128,21 @@ local PATHS = table.freeze({
         [ISLAND_4] = table.freeze({ base = "Proximity.CreateParty", child = "Asura's Incarnate" }),
     }),
     guildBossGate = table.freeze({ base = "Proximity.GuildBossGate", prompt = "ProximityPrompt" }),
+    -- เส้นทางของโหมด dungeon (Eclipse Temple) และ raid (Tower of Hell) จากสคริปต์เก่า
+    arenas = table.freeze({
+        raid = table.freeze({ folder = "AbyssArenas", searchName = "Tower Of Hell", entrance = table.freeze({ "AbyssCreateParty", "AbyssEnter" }), exitPrompt = "AbyssReturn" }),
+        dungeon = table.freeze({ folder = "RaidLevels", fallbackFolder = "OldRaidLevel", searchName = "Eclipse Temple", entrance = table.freeze({ "RaidCreateParty" }), exitPrompt = nil }),
+    }),
+    -- เส้นทางของ Frostbound Workshop (โหมด event) จากสคริปต์เก่า
+    event = table.freeze({
+        searchName = "Frostbound Workshop",
+        objectives = "Main.Screen.Tracker.Body.Focus.Objectives",
+        mapStage1 = "RaidLevels.1.Map.Stage 1",
+        sleigh = "RaidLevels.1.Map.Stage 1.Sleigh, Path.Sleigh.Cube.022",
+        tree = "RaidLevels.1.Map.Stage 1.Environment.Trees.Christmas Tree",
+        bossArea = "RaidLevels.1.Map.Stage 1.Terrain.Meshes.Stone.199",
+        caveDoor = "RaidLevels.1.Map.Stage 1.Terrain.Meshes.Stone.2.Folder.Door",
+    }),
 })
 
 -- โครงค่าตั้งทั้งหมดของ Store (ทุกฟีเจอร์อ่าน/เขียนผ่าน Store อย่างเดียว)
@@ -98,7 +154,7 @@ local SCHEMA = {
         debugLog = { type = "boolean", default = false },
 
         mining = { type = "boolean", default = false },
-        mode = { type = "string", enum = { "mine", "mob", "boss", "guildBoss" }, default = "mine" },
+        mode = { type = "string", enum = { "mine", "mob", "boss", "guildBoss", "raid", "dungeon", "event", "forge" }, default = "mine" },
         noclip = { type = "boolean", default = false },
         guildBossResumeAt = { type = "number", min = 0, max = 1000000000000, default = 0 },
         guildBossCooldownUntil = { type = "number", min = 0, max = 1000000000000, default = 0 },
@@ -150,6 +206,60 @@ local SCHEMA = {
 
         waypointTimeout = { type = "number", min = 2, max = 20, default = 8 },
         loaderUrl = { type = "string", default = "" },
+
+        -- parry
+        autoParry = { type = "boolean", default = false },
+        parryRange = { type = "number", min = 3, max = 80, default = 16 },
+        parryDelayMs = { type = "number", min = 0, max = 2000, default = 120 },
+        parryWindowMs = { type = "number", min = 100, max = 3000, default = 900 },
+        parryFacingOnly = { type = "boolean", default = false },
+        parryEquipWeapon = { type = "boolean", default = false },
+
+        -- comet
+        autoComet = { type = "boolean", default = false },
+        cometTimeout = { type = "number", min = 5, max = 120, default = 25 },
+        cometHitDelay = { type = "number", min = 80, max = 2000, default = 250 },
+        cometStandoff = { type = "number", min = 1, max = 30, default = 5 },
+
+        -- forge
+        forgeItemType = { type = "string", enum = { "Weapon", "Armor", "Golem" }, default = "Weapon" },
+        forgeOresPerForge = { type = "number", min = 3, max = 10, default = 4 },
+        forgePerfect = { type = "boolean", default = true },
+        forgeDoMelt = { type = "boolean", default = true },
+        forgeDoPour = { type = "boolean", default = true },
+        forgeDoMold = { type = "boolean", default = true },
+        forgeDoHammer = { type = "boolean", default = true },
+        forgeDoAccept = { type = "boolean", default = true },
+
+        -- raid (Tower of Hell / รวมโหมด abyss เดิม)
+        raidTier = { type = "number", min = 1, max = 15, default = 1 },
+        raidSize = { type = "number", min = 1, max = 4, default = 1 },
+        raidDelay = { type = "number", min = 3, max = 120, default = 10 },
+        raidMaxSec = { type = "number", min = 30, max = 1800, default = 240 },
+        raidAutoPickCard = { type = "boolean", default = true },
+
+        -- dungeon (Eclipse Temple)
+        dungeonTier = { type = "number", min = 1, max = 5, default = 1 },
+        dungeonSize = { type = "number", min = 1, max = 4, default = 1 },
+        dungeonDelay = { type = "number", min = 3, max = 120, default = 10 },
+        dungeonMaxSec = { type = "number", min = 30, max = 1800, default = 300 },
+        dungeonAutoRevive = { type = "boolean", default = true },
+        dungeonAutoVote = { type = "boolean", default = true },
+        dungeonSkipCutscene = { type = "boolean", default = true },
+
+        -- event (Frostbound Workshop)
+        eventDifficulty = { type = "number", min = 1, max = 2, default = 2 },
+        eventSize = { type = "number", min = 1, max = 4, default = 1 },
+        eventMaxSec = { type = "number", min = 60, max = 1800, default = 600 },
+        eventRetrySec = { type = "number", min = 1, max = 30, default = 5 },
+        eventAutoRetry = { type = "boolean", default = true },
+
+        -- rewards / presents
+        autoClaim = { type = "boolean", default = false },
+        claimInterval = { type = "number", min = 5, max = 600, default = 30 },
+        autoPresents = { type = "boolean", default = false },
+        presentsTimeout = { type = "number", min = 5, max = 120, default = 15 },
+        presentsDelay = { type = "number", min = 50, max = 2000, default = 150 },
     },
 }
 
@@ -397,6 +507,7 @@ return {
     config = CONFIG,
     schema = SCHEMA,
     remotes = REMOTES,
+    claimRemotes = CLAIM_REMOTES,
     paths = PATHS,
     isSupportedPlace = isSupportedPlace,
     isIslandPlace = isIslandPlace,

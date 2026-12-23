@@ -3,7 +3,7 @@ local USER = "Garnt024020806"
 local REPO = "The_Forge"
 local BRANCH = "beta"
 local BASE = string.format("https://raw.githubusercontent.com/%s/%s/%s/", USER, REPO, BRANCH)
-local VERSION = "1.0.10"
+local VERSION = "1.1.2"
 
 -- กันรันซ้อน: เจอตัวเก่ารันอยู่ให้เก็บกวาดครบก่อนเริ่มใหม่
 local GLOBAL_KEY = "_g_forge_hub_rt"
@@ -313,7 +313,9 @@ local okBoot, errBoot = pcall(function()
         config = config,
         gameDef = theForge,
         data = forgeData,
+        defaultLoaderUrl = BASE .. "main.lua",
         hooks = hooks,
+        hookPass = HooksMod.PASS,
         collision = collision,
         gameUi = gameUi,
         probe = ProbeMod,
@@ -344,6 +346,13 @@ local okBoot, errBoot = pcall(function()
     local GuildBossMod = loadModule("modules/features/guild_boss.lua")
     local SellMod = loadModule("modules/features/sell.lua")
     local TeleportMod = loadModule("modules/features/teleport.lua")
+    local ParryMod = loadModule("modules/features/parry.lua")
+    local CometMod = loadModule("modules/features/comet.lua")
+    local PresentsMod = loadModule("modules/features/presents.lua")
+    local ClaimsMod = loadModule("modules/features/claims.lua")
+    local ForgeMod = loadModule("modules/features/forge.lua")
+    local InstanceMod = loadModule("modules/features/instance_mode.lua")
+    local EventMod = loadModule("modules/features/event.lua")
 
     local monsterApi = MonsterMod.create(ctx)
     local mineApi = MineMod.create(monsterApi, forgeData)
@@ -351,30 +360,60 @@ local okBoot, errBoot = pcall(function()
     local guildApi = GuildBossMod.create(forgeData, BossMod.utils)
     local sellApi = SellMod.create(mineApi, forgeData)
     local tpApi = TeleportMod.create(ctx, forgeData)
+    local parryApi = ParryMod.create(forgeData)
+    local cometApi = CometMod.create(forgeData)
+    local presentsApi = PresentsMod.create(forgeData)
+    local claimApi = ClaimsMod.create(forgeData)
+    local forgeApi = ForgeMod.create(forgeData)
+    local raidApi = InstanceMod.create("raid", forgeData)
+    local dungeonApi = InstanceMod.create("dungeon", forgeData)
+    local eventApi = EventMod.create(forgeData)
 
     movement.registerBusyCheck(sellApi.isBusy)
+    movement.registerBusyCheck(cometApi.busyCheck)
+    movement.registerBusyCheck(presentsApi.busyCheck)
+    movement.registerBusyCheck(forgeApi.busyCheck)
 
     local recMine = featMgr.register(mineApi)
     local recMob = featMgr.register(monsterApi)
     local recBoss = featMgr.register(bossApi)
     local recGuild = featMgr.register(guildApi)
-    featMgr.register(sellApi)
+    local recSell = featMgr.register(sellApi)
+    local recParry = featMgr.register(parryApi)
+    local recComet = featMgr.register(cometApi)
+    local recPresents = featMgr.register(presentsApi)
+    local recClaims = featMgr.register(claimApi)
+    local recForge = featMgr.register(forgeApi)
+    local recRaid = featMgr.register(raidApi)
+    local recDungeon = featMgr.register(dungeonApi)
+    local recEvent = featMgr.register(eventApi)
 
-    -- คุมเปิด/ปิด mine / monster / boss / guild boss ตาม mining + mode ให้มีลูปเดียวทำงาน
+    -- ฟีเจอร์ที่มีสวิตช์เปิด/ปิดใน config: ถ้าเคยเปิดไว้ให้เริ่มทันที
+    local function startIfSaved(rec, flag)
+        if store:get(flag) == true then rec.start() end
+    end
+    startIfSaved(recSell, "autoSell")
+    startIfSaved(recParry, "autoParry")
+    startIfSaved(recComet, "autoComet")
+    startIfSaved(recPresents, "autoPresents")
+    startIfSaved(recClaims, "autoClaim")
+
+    -- คุมเปิด/ปิดทุกโหมดฟาร์มตาม mining + mode ให้มีลูปเดียวทำงาน
     local function syncFarmMode()
+        local allRecords = { recMine, recMob, recBoss, recGuild, recForge, recRaid, recDungeon, recEvent }
+        local function stopAllExcept(keep)
+            for i = 1, #allRecords do
+                if allRecords[i] ~= keep then allRecords[i].stop() end
+            end
+        end
         if not store:get("mining") then
-            recMine.stop()
-            recMob.stop()
-            recBoss.stop()
-            recGuild.stop()
+            stopAllExcept(nil)
             setStatus(lang.T("statusIdle"))
             return
         end
         local mode = store:get("mode")
         if mode == "guildBoss" then
-            recMine.stop()
-            recMob.stop()
-            recBoss.stop()
+            stopAllExcept(recGuild)
             if not theForge.isGuildBossAvailable(game.PlaceId) then
                 recGuild.stop()
                 setStatus(lang.T("guildUnsupported"))
@@ -386,9 +425,7 @@ local okBoot, errBoot = pcall(function()
                 setStatus(lang.T("guildPaused"))
             end
         elseif mode == "boss" then
-            recGuild.stop()
-            recMine.stop()
-            recMob.stop()
+            stopAllExcept(recBoss)
             if not (forgeData.BOSSES and forgeData.BOSSES[game.PlaceId]) then
                 recBoss.stop()
                 setStatus(lang.T("bossUnsupported"))
@@ -400,15 +437,27 @@ local okBoot, errBoot = pcall(function()
                 setStatus(lang.T("bossPaused"))
             end
         elseif mode == "mob" then
-            recGuild.stop()
-            recBoss.stop()
-            recMine.stop()
+            stopAllExcept(recMob)
             movement.setAbort(false)
             recMob.start()
+        elseif mode == "forge" then
+            stopAllExcept(recForge)
+            movement.setAbort(false)
+            recForge.start()
+        elseif mode == "raid" then
+            stopAllExcept(recRaid)
+            movement.setAbort(false)
+            recRaid.start()
+        elseif mode == "dungeon" then
+            stopAllExcept(recDungeon)
+            movement.setAbort(false)
+            recDungeon.start()
+        elseif mode == "event" then
+            stopAllExcept(recEvent)
+            movement.setAbort(false)
+            recEvent.start()
         else
-            recGuild.stop()
-            recBoss.stop()
-            recMob.stop()
+            stopAllExcept(recMine)
             movement.setAbort(false)
             recMine.start()
         end
@@ -445,6 +494,7 @@ local okBoot, errBoot = pcall(function()
     statusBox = tHome.infoBox(lang.T("statusIdle"))
 
     tHome.toggle("btnStart", "mining")
+    local isRaidPlace = game.PlaceId == theForge.config.target.raidPlaceId
     local modeChoices = {
         { value = "mine", labelKey = "modeMine" },
         { value = "mob", labelKey = "modeMob" },
@@ -462,7 +512,24 @@ local okBoot, errBoot = pcall(function()
                 { value = "boss", labelKey = "modeBoss" },
                 { value = "guildBoss", labelKey = "modeGuildBoss" },
             }
+            if theForge.isIslandPlace(game.PlaceId) or isRaidPlace then
+                modeChoices[#modeChoices + 1] = { value = "raid", labelKey = "modeRaid" }
+                modeChoices[#modeChoices + 1] = { value = "dungeon", labelKey = "modeDungeon" }
+                modeChoices[#modeChoices + 1] = { value = "event", labelKey = "modeEvent" }
+            end
+            if theForge.isIslandPlace(game.PlaceId) then
+                modeChoices[#modeChoices + 1] = { value = "forge", labelKey = "modeForge" }
+            end
         end
+    end
+    if isRaidPlace then
+        modeChoices = {
+            { value = "raid", labelKey = "modeRaid" },
+            { value = "dungeon", labelKey = "modeDungeon" },
+            { value = "event", labelKey = "modeEvent" },
+            { value = "mine", labelKey = "modeMine" },
+            { value = "mob", labelKey = "modeMob" },
+        }
     end
     tHome.choice("lblMode", "mode", modeChoices)
     tHome.choice("lblLanguage", "lang", {
@@ -547,6 +614,89 @@ local okBoot, errBoot = pcall(function()
             local wp = forgeData.WAYPOINTS[i]
             tTp.button(wp.key, function() tpApi.teleportWaypoint(wp.dest) end)
         end
+    end
+
+    -- แท็บตัวช่วยเพิ่ม (parry / comet / claim / presents) แสดงบนเกาะและแผนที่ Raid
+    if not theForge.isGuildPlace(game.PlaceId) and (theForge.isIslandPlace(game.PlaceId) or isRaidPlace) then
+        local tAdd = ui.createTab("addons", "tabAddons")
+        tAdd.label("addonInfo")
+
+        tAdd.label("parryInfo")
+        tAdd.toggle("lblAutoParry", "autoParry")
+        tAdd.numberInput("lblParryRange", "parryRange", 3, 80)
+        tAdd.numberInput("lblParryDelay", "parryDelayMs", 0, 2000)
+        tAdd.numberInput("lblParryWindow", "parryWindowMs", 100, 3000)
+        tAdd.toggle("lblParryFacingOnly", "parryFacingOnly")
+        tAdd.toggle("lblParryEquipWeapon", "parryEquipWeapon")
+
+        local cometStatusBox = tAdd.infoBox(lang.T("cometInfo"))
+        cometApi.setStatusCallback(cometStatusBox.setText)
+        tAdd.toggle("lblAutoComet", "autoComet")
+        tAdd.numberInput("lblCometTimeout", "cometTimeout", 5, 120)
+        tAdd.numberInput("lblCometHitDelay", "cometHitDelay", 80, 2000)
+        tAdd.numberInput("lblCometStandoff", "cometStandoff", 1, 30)
+
+        local claimStatusBox = tAdd.infoBox(lang.T("claimInfo"))
+        claimApi.setStatusCallback(claimStatusBox.setText)
+        tAdd.toggle("lblAutoClaim", "autoClaim")
+        tAdd.numberInput("lblClaimInterval", "claimInterval", 5, 600)
+
+        local presentsStatusBox = tAdd.infoBox(lang.T("presentsInfo"))
+        presentsApi.setStatusCallback(presentsStatusBox.setText)
+        tAdd.toggle("lblAutoPresents", "autoPresents")
+        tAdd.numberInput("lblPresentsTimeout", "presentsTimeout", 5, 120)
+        tAdd.numberInput("lblPresentsDelay", "presentsDelay", 50, 2000)
+
+        local tRaid = ui.createTab("raid", "tabRaid")
+        local raidStatusBox = tRaid.infoBox(lang.T("raidInfo"))
+        raidApi.setStatusCallback(raidStatusBox.setText)
+        tRaid.numberInput("lblRaidTier", "raidTier", 1, 15)
+        tRaid.numberInput("lblRaidSize", "raidSize", 1, 4)
+        tRaid.numberInput("lblRaidDelay", "raidDelay", 3, 120)
+        tRaid.numberInput("lblRaidMaxSec", "raidMaxSec", 30, 1800)
+        tRaid.toggle("lblRaidAutoPickCard", "raidAutoPickCard")
+
+        local tDungeon = ui.createTab("dungeon", "tabDungeon")
+        local dungeonStatusBox = tDungeon.infoBox(lang.T("dungeonInfo"))
+        dungeonApi.setStatusCallback(dungeonStatusBox.setText)
+        tDungeon.numberInput("lblDungeonTier", "dungeonTier", 1, 5)
+        tDungeon.numberInput("lblDungeonSize", "dungeonSize", 1, 4)
+        tDungeon.numberInput("lblDungeonDelay", "dungeonDelay", 3, 120)
+        tDungeon.numberInput("lblDungeonMaxSec", "dungeonMaxSec", 30, 1800)
+        tDungeon.toggle("lblDungeonAutoRevive", "dungeonAutoRevive")
+        tDungeon.toggle("lblDungeonAutoVote", "dungeonAutoVote")
+        tDungeon.toggle("lblDungeonSkipCutscene", "dungeonSkipCutscene")
+
+        local tEvent = ui.createTab("event", "tabEvent")
+        local eventStatusBox = tEvent.infoBox(lang.T("eventInfo"))
+        eventApi.setStatusCallback(eventStatusBox.setText)
+        tEvent.choice("lblEventDifficulty", "eventDifficulty", {
+            { value = 1, labelKey = "eventDiffNormal" },
+            { value = 2, labelKey = "eventDiffHard" },
+        })
+        tEvent.numberInput("lblEventSize", "eventSize", 1, 4)
+        tEvent.numberInput("lblEventMaxSec", "eventMaxSec", 60, 1800)
+        tEvent.numberInput("lblEventRetrySec", "eventRetrySec", 1, 30)
+        tEvent.toggle("lblEventAutoRetry", "eventAutoRetry")
+    end
+
+    -- แท็บตีเหล็ก (เกาะ 1-4)
+    if theForge.isIslandPlace(game.PlaceId) then
+        local tForge = ui.createTab("forge", "tabForge")
+        local forgeStatusBox = tForge.infoBox(lang.T("forgeInfo"))
+        forgeApi.setStatusCallback(forgeStatusBox.setText)
+        tForge.choice("lblForgeItemType", "forgeItemType", {
+            { value = "Weapon", labelKey = "forgeTypeWeapon" },
+            { value = "Armor", labelKey = "forgeTypeArmor" },
+            { value = "Golem", labelKey = "forgeTypeGolem" },
+        })
+        tForge.numberInput("lblForgeOresPerForge", "forgeOresPerForge", 3, 10)
+        tForge.toggle("lblForgePerfect", "forgePerfect")
+        tForge.toggle("lblForgeDoMelt", "forgeDoMelt")
+        tForge.toggle("lblForgeDoPour", "forgeDoPour")
+        tForge.toggle("lblForgeDoMold", "forgeDoMold")
+        tForge.toggle("lblForgeDoHammer", "forgeDoHammer")
+        tForge.toggle("lblForgeDoAccept", "forgeDoAccept")
     end
 
     -- แท็บตีบอสกิลด์ (แสดงทั้งเกาะ 1-4 และเกาะ Guild)

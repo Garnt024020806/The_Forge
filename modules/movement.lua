@@ -174,13 +174,13 @@ function Movement.new(ctx)
         end
     end
 
-    local function moveTo(goalPos, shouldContinue)
+    local function moveTo(goalPos, shouldContinue, ignoreBusy)
         if not goalPos then return false end
         if not startHover() or not hoverCF then return false end
         local stuck = newMoveTimer()
         tweenLock = tweenLock + 1
         local ok, res = pcall(function()
-            while alive and hoverCF and not abortFlag and not isExternalBusy() do
+            while alive and hoverCF and not abortFlag and (ignoreBusy or not isExternalBusy()) do
                 if shouldContinue and not shouldContinue() then return false end
                 if stuck() then return false end
                 local dt = RunService.Heartbeat:Wait()
@@ -391,6 +391,23 @@ function Movement.new(ctx)
         return not isTargetAlive(), timedOut
     end
 
+    -- หันหน้าไปทางจุดที่กำหนดชั่วคราว (ใช้ตอน parry / ตีใน arena)
+    local function faceTo(targetPos, durationSec)
+        if not targetPos or not startHover() or not hoverCF then return false end
+        if combatActive then return true end
+        local look = targetPos
+        local fn = function()
+            if not hoverCF then return nil end
+            local p = hoverCF.Position
+            return p, Vector3.new(look.X, p.Y + (look.Y - p.Y), look.Z), "aim"
+        end
+        critFn = fn
+        task.delay(durationSec or 0.4, function()
+            if critFn == fn then critFn = nil end
+        end)
+        return true
+    end
+
     -- ขยับตัวละครก่อนกล้องอัปเดต เพื่อไม่ให้ภาพสั่นหรือ desync
     RunService:BindToRenderStep(RENDER_STEP_NAME, Enum.RenderPriority.Camera.Value - 1, function(dt)
         local root = hrp()
@@ -509,7 +526,7 @@ function Movement.new(ctx)
                     end
                 end
             else
-                local rockMining = store:get("mining") and store:get("mode") ~= "mob"
+                local rockMining = store:get("mining") and store:get("mode") == "mine"
                 if store:get("mining") and not rockMining and pct <= tuning.regenTriggerPct then
                     regenActive = true
                     ctx.setStatus(ctx.lang.T("statusRegen"))
@@ -541,6 +558,8 @@ function Movement.new(ctx)
         startHover = startHover,
         releaseHover = releaseHover,
         setCritFn = function(fn) critFn = fn end,
+        faceTo = faceTo,
+        skillUse = skillUse,
         moveTo = moveTo,
         attackStandPoint = attackStandPoint,
         attackPitchDeg = attackPitchDeg,

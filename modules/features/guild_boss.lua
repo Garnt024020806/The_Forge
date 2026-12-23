@@ -67,6 +67,13 @@ function GuildBoss.create(data, utils)
         local leaveErrorLogged = false
         local leaveQueued = false
 
+        -- ลิงก์สคริปต์สำหรับเปิดต่อหลังย้ายเกาะ: ถ้าผู้ใช้ไม่กรอก ใช้ลิงก์ GitHub ของสคริปต์นี้
+        local function scriptUrl()
+            local url = (tostring(store:get("loaderUrl") or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+            if url == "" then url = tostring(ctx.defaultLoaderUrl or "") end
+            return url
+        end
+
         local function retrySec()
             return math.max(1, math.floor(tonumber(store:get("bossRetryInterval")) or 60))
         end
@@ -312,7 +319,7 @@ function GuildBoss.create(data, utils)
                     stepDeadline = os.clock() + (store:get("bossTravelTimeout") or 30)
                     return
                 end
-                local url = tostring(store:get("loaderUrl") or ""):gsub("^%s+", ""):gsub("%s+$", "")
+                local url = scriptUrl()
                 local canQueue = ctx.compat.api and type(ctx.compat.api.queueTeleport) == "function"
                 if url == "" or not ctx.compat.canSave or not canQueue then
                     if not needSetupLogged then
@@ -654,7 +661,7 @@ function GuildBoss.create(data, utils)
                 ctx.log:logDecision("guildBoss", "guild_boss", "leave", "จะกลับจากเกาะ Guild")
                 if not leaveQueued then
                     leaveQueued = true
-                    local url = tostring(store:get("loaderUrl") or ""):gsub("^%s+", ""):gsub("%s+$", "")
+                    local url = scriptUrl()
                     local canQueue = ctx.compat.api and type(ctx.compat.api.queueTeleport) == "function"
                     if url ~= "" and canQueue then
                         ctx.compat.queueOnTeleport(ctx.compat.buildLoaderCode(url))

@@ -13,11 +13,13 @@ function FeatureManager.new(ctx)
             config = ctx.config,
             gameDef = ctx.gameDef,
             data = ctx.data,
+            defaultLoaderUrl = ctx.defaultLoaderUrl,
             hooks = ctx.hooks,
             collision = ctx.collision,
             gameUi = ctx.gameUi,
             movement = ctx.movement,
             probe = ctx.probe,
+            hookPass = ctx.hookPass,
             setStatus = ctx.setStatus,
             isAlive = function()
                 return ctx.isAlive() and rec.running
