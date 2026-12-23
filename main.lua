@@ -1,0 +1,499 @@
+-- จุดเริ่มต้นของสคริปต์: ตัวโหลดไฟล์, เวอร์ชัน, กันรันซ้อน, ตรวจแผนที่ และผูกระบบทั้งหมด
+local USER = "Garnt024020806"
+local REPO = "The_Forge"
+local BRANCH = "beta"
+local BASE = string.format("https://raw.githubusercontent.com/%s/%s/%s/", USER, REPO, BRANCH)
+local VERSION = "1.0.1"
+
+-- กันรันซ้อน: เจอตัวเก่ารันอยู่ให้เก็บกวาดครบก่อนเริ่มใหม่
+local GLOBAL_KEY = "_g_forge_hub_rt"
+local genv = (type(getgenv) == "function" and getgenv()) or _G
+if type(genv[GLOBAL_KEY]) == "table" and type(genv[GLOBAL_KEY].stop) == "function" then
+    pcall(genv[GLOBAL_KEY].stop)
+end
+
+-- รอเกมโหลดครบก่อน
+if not game:IsLoaded() then
+    game.Loaded:Wait()
+end
+
+-- หน้าโหลดแบบ Dark Red พร้อมตัวอักษร G และเปอร์เซ็นต์จริง
+local function createBootUi()
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "GarntForgeBoot"
+    gui.ResetOnSpawn = false
+    gui.DisplayOrder = 10000
+
+    local parent = nil
+    if type(gethui) == "function" then
+        local ok, p = pcall(gethui)
+        if ok and p then parent = p end
+    end
+    if not parent then
+        local ok, core = pcall(game.GetService, game, "CoreGui")
+        if ok and core then parent = core end
+    end
+    if not parent then
+        local lp = game:GetService("Players").LocalPlayer
+        parent = lp and lp:FindFirstChildOfClass("PlayerGui")
+    end
+    gui.Parent = parent
+
+    local card = Instance.new("Frame")
+    card.Size = UDim2.new(0.65, 0, 0, 156)
+    card.Position = UDim2.fromScale(0.5, 0.5)
+    card.AnchorPoint = Vector2.new(0.5, 0.5)
+    card.BackgroundColor3 = Color3.fromRGB(18, 7, 9)
+    card.BorderSizePixel = 0
+    card.Parent = gui
+
+    local sz = Instance.new("UISizeConstraint")
+    sz.MinSize = Vector2.new(230, 156)
+    sz.MaxSize = Vector2.new(400, 156)
+    sz.Parent = card
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 14)
+    corner.Parent = card
+
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = Color3.fromRGB(68, 28, 34)
+    stroke.Parent = card
+
+    local gLbl = Instance.new("TextLabel")
+    gLbl.Size = UDim2.fromOffset(48, 48)
+    gLbl.Position = UDim2.new(0.5, 0, 0, 10)
+    gLbl.AnchorPoint = Vector2.new(0.5, 0)
+    gLbl.BackgroundTransparency = 1
+    gLbl.Font = Enum.Font.GothamBold
+    gLbl.Text = "G"
+    gLbl.TextSize = 42
+    gLbl.TextColor3 = Color3.fromRGB(214, 48, 64)
+    gLbl.Parent = card
+
+    local msgLbl = Instance.new("TextLabel")
+    msgLbl.Size = UDim2.new(1, -24, 0, 26)
+    msgLbl.Position = UDim2.fromOffset(12, 64)
+    msgLbl.BackgroundTransparency = 1
+    msgLbl.Font = Enum.Font.GothamMedium
+    msgLbl.Text = "Loading..."
+    msgLbl.TextSize = 14
+    msgLbl.TextColor3 = Color3.fromRGB(246, 236, 238)
+    msgLbl.Parent = card
+
+    local pctLbl = Instance.new("TextLabel")
+    pctLbl.Size = UDim2.new(1, -24, 0, 24)
+    pctLbl.Position = UDim2.fromOffset(12, 92)
+    pctLbl.BackgroundTransparency = 1
+    pctLbl.Font = Enum.Font.GothamBold
+    pctLbl.Text = "0%"
+    pctLbl.TextSize = 18
+    pctLbl.TextColor3 = Color3.fromRGB(246, 236, 238)
+    pctLbl.Parent = card
+
+    local track = Instance.new("Frame")
+    track.Size = UDim2.new(1, -40, 0, 8)
+    track.Position = UDim2.fromOffset(20, 128)
+    track.BackgroundColor3 = Color3.fromRGB(38, 19, 23)
+    track.BorderSizePixel = 0
+    track.Parent = card
+    local tc = Instance.new("UICorner"); tc.CornerRadius = UDim.new(0, 4); tc.Parent = track
+
+    local fill = Instance.new("Frame")
+    fill.Size = UDim2.fromScale(0, 1)
+    fill.BackgroundColor3 = Color3.fromRGB(214, 48, 64)
+    fill.BorderSizePixel = 0
+    fill.Parent = track
+    local fc = Instance.new("UICorner"); fc.CornerRadius = UDim.new(0, 4); fc.Parent = fill
+
+    return {
+        set = function(pct, msg)
+            pct = math.clamp(math.floor(pct), 0, 100)
+            pctLbl.Text = tostring(pct) .. "%"
+            fill.Size = UDim2.fromScale(pct / 100, 1)
+            if msg then msgLbl.Text = tostring(msg) end
+            task.wait()
+        end,
+        destroy = function()
+            if gui and gui.Parent then gui:Destroy() end
+        end,
+    }
+end
+
+local bootUi = createBootUi()
+
+-- ตัวโหลดโมดูลพร้อมแคชต่อ path ไม่ดึงซ้ำ
+local moduleCache = {}
+local function loadModule(path)
+    if moduleCache[path] ~= nil then
+        return moduleCache[path]
+    end
+    local okGet, src = pcall(function()
+        return game:HttpGet(BASE .. path)
+    end)
+    if not okGet or type(src) ~= "string" or src == "" then
+        error("Could not download module: " .. tostring(path), 0)
+    end
+    local chunk, compileErr = loadstring(src)
+    if not chunk then
+        error("Module syntax error (" .. tostring(path) .. "): " .. tostring(compileErr), 0)
+    end
+    local okRun, mod = pcall(chunk)
+    if not okRun then
+        error("Module runtime error (" .. tostring(path) .. "): " .. tostring(mod), 0)
+    end
+    moduleCache[path] = mod
+    return mod
+end
+
+local runtime = { alive = true, cleanups = {} }
+local function addCleanup(fn)
+    runtime.cleanups[#runtime.cleanups + 1] = fn
+end
+
+function runtime.stop()
+    if not runtime.alive then return end
+    runtime.alive = false
+    for i = #runtime.cleanups, 1, -1 do
+        pcall(runtime.cleanups[i])
+    end
+    table.clear(runtime.cleanups)
+    if genv[GLOBAL_KEY] == runtime then
+        genv[GLOBAL_KEY] = nil
+    end
+end
+
+genv[GLOBAL_KEY] = runtime
+addCleanup(function() bootUi.destroy() end)
+
+local okBoot, errBoot = pcall(function()
+    bootUi.set(10, "Loading core modules...")
+    local Compat = loadModule("modules/compat.lua")
+    local StoreMod = loadModule("modules/store.lua")
+    local ConfigMod = loadModule("modules/config.lua")
+    local LogMod = loadModule("modules/log.lua")
+    local BreakerMod = loadModule("modules/breaker.lua")
+    local HooksMod = loadModule("modules/hooks.lua")
+    local LangMod = loadModule("modules/lang.lua")
+    local FeatureMod = loadModule("modules/feature.lua")
+    local ProbeMod = loadModule("modules/probe.lua")
+    local CollisionMod = loadModule("modules/collision.lua")
+    local GameUiMod = loadModule("modules/game_ui.lua")
+    local MovementMod = loadModule("modules/movement.lua")
+    local BinderMod = loadModule("modules/ui_binder.lua")
+    local UiMod = loadModule("modules/ui.lua")
+
+    bootUi.set(35, "Loading game & language data...")
+    local enPack = loadModule("lang/en.lua")
+    local thPack = loadModule("lang/th.lua")
+    local theForge = loadModule("games/the_forge.lua")
+    local forgeData = loadModule("data/the_forge_data.lua")
+
+    local supported = theForge.isSupportedPlace(game.PlaceId)
+
+    bootUi.set(50, "Checking executor capabilities...")
+    local compat = Compat.detect()
+    local log = LogMod.new({ minLevel = "info", cap = 120 })
+    local hooks = HooksMod.new(compat, log)
+    addCleanup(function() hooks:restoreAll() end)
+
+    local store = StoreMod.new(theForge.schema)
+    local config = ConfigMod.new({
+        store = store,
+        compat = compat,
+        log = log,
+        gameKey = theForge.gameKey,
+        debounceSec = 0.8,
+    })
+
+    -- โหลด config ให้เสร็จก่อนผูก UI และฟีเจอร์
+    config.load()
+    log:setDebug(store:get("debugLog") == true)
+    config.startAutoSave()
+    addCleanup(function() config.stop() end)
+    addCleanup(function() store:clearListeners() end)
+
+    local lang = LangMod.new({ EN = enPack, TH = thPack }, store)
+    addCleanup(function() lang.destroy() end)
+
+    local collision = CollisionMod.new()
+    addCleanup(function() collision.stop() end)
+
+    local gameUi = GameUiMod.new(compat)
+
+    local statusBox = nil
+    local function setStatus(text)
+        if statusBox then
+            pcall(statusBox.setText, text)
+        end
+    end
+
+    local ctx = {
+        store = store,
+        lang = lang,
+        log = log,
+        compat = compat,
+        gameDef = theForge,
+        data = forgeData,
+        hooks = hooks,
+        collision = collision,
+        gameUi = gameUi,
+        probe = ProbeMod,
+        Breaker = BreakerMod,
+        setStatus = setStatus,
+        isAlive = function() return runtime.alive end,
+        isDryRun = function() return store:get("dryRun") == true end,
+    }
+
+    local movement = MovementMod.new(ctx)
+    ctx.movement = movement
+    addCleanup(function() movement.destroy() end)
+
+    -- ผูก debugLog และ noclip กับ Store (เส้นทางเดียว)
+    local unsubDbg = store:subscribe("debugLog", function(v) log:setDebug(v == true) end)
+    local unsubNoclip = store:subscribe("noclip", function(v) collision.setEnabled("user", v == true) end)
+    collision.setEnabled("user", store:get("noclip") == true)
+    addCleanup(unsubDbg)
+    addCleanup(unsubNoclip)
+
+    bootUi.set(70, "Registering features...")
+    local featMgr = FeatureMod.new(ctx)
+    addCleanup(function() featMgr.stopAll() end)
+
+    local MonsterMod = loadModule("modules/features/monster.lua")
+    local MineMod = loadModule("modules/features/mine.lua")
+    local SellMod = loadModule("modules/features/sell.lua")
+    local TeleportMod = loadModule("modules/features/teleport.lua")
+
+    local monsterApi = MonsterMod.create(ctx)
+    local mineApi = MineMod.create(monsterApi, forgeData)
+    local sellApi = SellMod.create(mineApi, forgeData)
+    local tpApi = TeleportMod.create(ctx, forgeData)
+
+    movement.registerBusyCheck(sellApi.isBusy)
+
+    local recMine = featMgr.register(mineApi)
+    local recMob = featMgr.register(monsterApi)
+    featMgr.register(sellApi)
+
+    -- คุมเปิด/ปิด mine กับ monster ตาม mining + mode ไม่ให้ 2 ลูปชนกัน
+    local function syncFarmMode()
+        if not store:get("mining") then
+            recMine.stop()
+            recMob.stop()
+            setStatus(lang.T("statusIdle"))
+            return
+        end
+        if store:get("mode") == "mob" then
+            recMine.stop()
+            recMob.start()
+        else
+            recMob.stop()
+            recMine.start()
+        end
+    end
+
+    addCleanup(store:subscribe("mining", syncFarmMode))
+    addCleanup(store:subscribe("mode", syncFarmMode))
+
+    bootUi.set(85, "Building UI...")
+    local ui = UiMod.new({
+        store = store,
+        lang = lang,
+        binder = BinderMod,
+        compat = compat,
+        data = forgeData,
+        onClose = runtime.stop,
+    })
+    addCleanup(function() ui.destroy() end)
+
+    -- แท็บ 1: หน้าหลัก
+    local tHome = ui.createTab("home", "tabHome")
+    if not supported then
+        tHome.label("unsupportedMap")
+    end
+    if not compat.canSave then
+        tHome.label("memoryOnlyWarn")
+    end
+    local updateBanner = tHome.infoBox("v" .. VERSION .. " | " .. compat.executorName)
+    statusBox = tHome.infoBox(lang.T("statusIdle"))
+
+    tHome.toggle("btnStart", "mining")
+    tHome.choice("lblMode", "mode", {
+        { value = "mine", labelKey = "modeMine" },
+        { value = "mob", labelKey = "modeMob" },
+    })
+    tHome.choice("lblLanguage", "lang", {
+        { value = "EN", label = "English" },
+        { value = "TH", label = "ไทย" },
+    })
+    tHome.toggle("lblDryRun", "dryRun")
+    tHome.label("lblDryRunDesc")
+
+    -- แท็บ 2: ขุดหิน (แสดงเมื่ออยู่แมพ The Forge)
+    if supported then
+        local tMine = ui.createTab("mine", "tabMine")
+        local zonePick = tMine.multiSelect("lblZones", "areas", mineApi.collectZones)
+        local orePick = tMine.multiSelect("lblOres", "ores", mineApi.collectOres)
+        local rockPick = tMine.multiSelect("lblSkipRocks", "skipRocks", mineApi.collectRocks)
+        tMine.toggle("lblHitCrit", "hitCrit")
+        tMine.numberInput("lblRockTimeout", "rockTimeout", 5, 120)
+        tMine.numberInput("lblStuckSec", "stuckSeconds", 2, 30)
+        tMine.numberInput("lblOreSkipSec", "oreSkipSeconds", 10, 900)
+        tMine.numberInput("lblSkipHpAbove", "skipHPAbove", 0, 100000000)
+        tMine.button("btnClearSkips", mineApi.clearSkips)
+        tMine.button("btnRefreshLists", function()
+            zonePick.refresh()
+            orePick.refresh()
+            rockPick.refresh()
+        end)
+
+        -- แท็บ 3: ตีมอน
+        local tMob = ui.createTab("mob", "tabMonster")
+        tMob.multiSelect("lblMobZones", "mobAreas", mineApi.collectZones)
+        tMob.multiSelect("lblMobs", "monsters", function()
+            return monsterApi.collectMobNames(forgeData)
+        end)
+        tMob.toggle("lblMobInterrupt", "monsterInterrupt")
+        tMob.numberInput("lblMobRange", "monsterRange", 5, 120)
+        tMob.numberInput("lblMobTimeout", "monsterTimeout", 5, 120)
+
+        -- แท็บ 4: ขายของ
+        local tSell = ui.createTab("sell", "tabSell")
+        local sellStatusBox = tSell.infoBox(lang.T("sellIdle"))
+        sellApi.setStatusCallback(sellStatusBox.setText)
+        tSell.toggle("lblAutoSell", "autoSell")
+        tSell.button("btnSellNow", function() sellApi.sellNow(ctx) end, true)
+        tSell.multiSelect("lblSellRarities", "sellRarities", function()
+            return forgeData.SELL_RARITIES
+        end)
+        tSell.numberInput("lblSellInterval", "sellInterval", 10, 600)
+        tSell.numberInput("lblKeepOre", "keepOre", 0, 9999)
+
+        -- แท็บ 5: วาร์ป
+        local tTp = ui.createTab("tp", "tabTeleport")
+        local tpStatusBox = tTp.infoBox(lang.T("tpIdle"))
+        tpApi.setStatusCallback(tpStatusBox.setText)
+        tTp.textInput("lblLoaderUrl", "loaderUrl")
+        tTp.label("lblIslands")
+        for i = 1, #forgeData.ISLANDS do
+            local isl = forgeData.ISLANDS[i]
+            tTp.button(isl.labelKey, function() tpApi.travelIsland(isl.num) end)
+        end
+        tTp.label("lblWaypoints")
+        for i = 1, #forgeData.WAYPOINTS do
+            local wp = forgeData.WAYPOINTS[i]
+            tTp.button(wp.key, function() tpApi.teleportWaypoint(wp.dest) end)
+        end
+    end
+
+    -- แท็บ 6: ตั้งค่า
+    local tSet = ui.createTab("settings", "tabSettings")
+    tSet.choice("lblTheme", "uiTheme", {
+        { value = "Dark Red", label = "Dark Red" },
+        { value = "Dark Slate", label = "Dark Slate" },
+    })
+    tSet.toggle("lblNoclip", "noclip")
+    tSet.toggle("lblDebugLog", "debugLog")
+    tSet.numberInput("lblTweenSpeed", "tweenSpeed", 10, 150)
+    tSet.choice("lblAttackSide", "attackSide", {
+        { value = "top", labelKey = "sideTop" },
+        { value = "side", labelKey = "sideSide" },
+        { value = "bottom", labelKey = "sideBottom" },
+    })
+    tSet.numberInput("lblOffsetX", "attackOffsetX", -50, 50)
+    tSet.numberInput("lblOffsetY", "attackOffsetY", -50, 50)
+    tSet.numberInput("lblOffsetZ", "attackOffsetZ", -50, 50)
+    tSet.numberInput("lblHitDelay", "hitDelay", 0.01, 2)
+
+    -- แท็บ 7: ตรวจสุขภาพ + สแกน Remote + คัดลอกรายงานบั๊ก
+    local tHealth = ui.createTab("health", "tabHealth")
+    local healthBox = tHealth.infoBox("")
+    local remoteScanResult = {}
+
+    local function buildDoctorMeta()
+        return {
+            version = VERSION,
+            executor = compat.executorName,
+            mode = compat.modeSummary(),
+            missingApi = compat.missing,
+            activeFeatures = featMgr.getActiveNames(),
+            pausedFeatures = featMgr.getPausedNames(),
+        }
+    end
+
+    local function runDoctorUi()
+        healthBox.setText(log:doctor(buildDoctorMeta()))
+    end
+
+    tHealth.button("btnDoctor", runDoctorUi, true)
+    tHealth.button("btnCopyReport", function()
+        local report = log:buildBugReport(buildDoctorMeta())
+        local ok = compat.copyText(report)
+        setStatus(lang.T(ok and "copiedOk" or "copiedNoApi"))
+    end)
+    tHealth.button("btnScanRemotes", function()
+        remoteScanResult = tpApi.scanRemotes()
+        local header = lang.T("scanDone", #remoteScanResult)
+        local preview = { header }
+        for i = 1, math.min(#remoteScanResult, 25) do
+            preview[#preview + 1] = remoteScanResult[i]
+        end
+        healthBox.setText(table.concat(preview, "\n"))
+    end)
+    tHealth.button("btnCopyRemotes", function()
+        if #remoteScanResult == 0 then
+            remoteScanResult = tpApi.scanRemotes()
+        end
+        local ok = compat.copyText(table.concat(remoteScanResult, "\n"))
+        setStatus(lang.T(ok and "copiedOk" or "copiedNoApi"))
+    end)
+
+    -- ตรวจของสำคัญในแผนที่แบบไม่บล็อกการเปิด UI
+    if supported then
+        task.spawn(function()
+            local res = theForge.healthCheck()
+            if not runtime.alive then return end
+            if res.ok then
+                healthBox.setText(lang.T("healthAllOk") .. "\n\n" .. log:doctor(buildDoctorMeta()))
+            else
+                local lines = { lang.T("healthMissingTitle") }
+                for i = 1, #res.missing do
+                    local m = res.missing[i]
+                    lines[#lines + 1] = "- " .. m.name .. (m.feature and (" (" .. m.feature .. ")") or "")
+                end
+                for featId in pairs(res.disabledFeatures) do
+                    featMgr.disableByHealth(featId)
+                end
+                healthBox.setText(table.concat(lines, "\n"))
+            end
+        end)
+    else
+        runDoctorUi()
+    end
+
+    -- เช็คเวอร์ชันล่าสุดจาก GitHub แบบไม่บล็อกการเปิดสคริปต์
+    task.spawn(function()
+        if USER == "YOUR_USER" or REPO == "YOUR_REPO" then return end
+        local okReq, body = pcall(function()
+            return game:HttpGet(BASE .. "main.lua")
+        end)
+        if not okReq or type(body) ~= "string" then return end
+        local remoteVer = body:match('local%s+VERSION%s*=%s*"([^"]+)"')
+        if remoteVer and remoteVer ~= VERSION and runtime.alive then
+            updateBanner.setText(lang.T("updateAvailable", remoteVer, VERSION))
+        end
+    end)
+
+    bootUi.set(100, "Ready")
+    task.wait(0.15)
+    bootUi.destroy()
+end)
+
+if not okBoot then
+    bootUi.set(100, "Error: " .. tostring(errBoot))
+    warn("[GarntForgeHub] Boot failed:", errBoot)
+    task.delay(4, function()
+        runtime.stop()
+    end)
+end
