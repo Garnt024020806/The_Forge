@@ -61,6 +61,31 @@ return {
         { dest = "Raids", key = "wpRaids" },
     },
 
+    BOSSES = {
+        [129009554587176] = {
+            name = "Skeleton King",
+            waypoint = "RuinedCave",
+            arenaPath = "Assets.BossArenas.GoblinBossArena",
+            usesShield = true,
+        },
+        [131884594917121] = {
+            name = "Golem",
+            waypoint = "The Peak",
+            arenaPath = "Assets.BossArenas.Island3BossArena",
+            usesShield = false,
+        },
+        [74414241680540] = {
+            name = "Asura's Incarnate",
+            waypoint = "Asura's Temple",
+            arenaPath = "Assets.BossArenas.Island4BossArena",
+            usesShield = false,
+        },
+    },
+
+    GUILD_BOSS = {
+        baseName = "Fallen Guardian",
+    },
+
     WIKI_ORES = {
         "Aether Lotus", "Aetherit", "Aidaite", "Aite", "Amethyst", "Ancienite", "Anti Matter", "Aqujade",
         "Arcane Crystal", "Aurelia-no-Ki", "Azuryxite", "Bamboo", "Bananite", "Bismuth", "Bizzarite", "Blue Crystal",

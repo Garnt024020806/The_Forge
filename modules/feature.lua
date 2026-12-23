@@ -10,6 +10,7 @@ function FeatureManager.new(ctx)
             lang = ctx.lang,
             log = ctx.log,
             compat = ctx.compat,
+            config = ctx.config,
             gameDef = ctx.gameDef,
             data = ctx.data,
             hooks = ctx.hooks,

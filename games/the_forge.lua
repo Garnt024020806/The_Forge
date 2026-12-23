@@ -7,12 +7,13 @@ local ISLAND_2 = 129009554587176
 local ISLAND_3 = 131884594917121
 local ISLAND_4 = 74414241680540
 local RAID_PLACE = 84980181568016
+local GUILD_PLACE = 77021753415709
 
 -- แบ่ง 4 กลุ่มตามมาตรฐาน: target, tuning, flags, compat
 local CONFIG = table.freeze({
     target = table.freeze({
         gameKey = "TheForge",
-        placeIds = table.freeze({ ISLAND_1, ISLAND_2, ISLAND_3, ISLAND_4, RAID_PLACE }),
+        placeIds = table.freeze({ ISLAND_1, ISLAND_2, ISLAND_3, ISLAND_4, RAID_PLACE, GUILD_PLACE }),
         islandPlaces = table.freeze({
             [ISLAND_1] = 1,
             [ISLAND_2] = 2,
@@ -20,6 +21,7 @@ local CONFIG = table.freeze({
             [ISLAND_4] = 4,
         }),
         raidPlaceId = RAID_PLACE,
+        guildPlaceId = GUILD_PLACE,
         mineArg = "Pickaxe",
         weaponArg = "Weapon",
         weaponToolName = "Weapon",
@@ -35,6 +37,13 @@ local CONFIG = table.freeze({
         breakerWindowSec = 60,
         breakerMaxErrors = 5,
         breakerOpenSec = 30,
+        bossGateReach = 8,
+        bossGateHeight = 3,
+        bossStepInterval = 0.2,
+        bossRemoteTimeout = 5,
+        guildConfirmDelay = 0.5,
+        guildPendingSec = 180,
+        guildLeaveRetrySec = 3,
     }),
     flags = table.freeze({
         dryRunDefault = false,
@@ -54,6 +63,13 @@ local REMOTES = table.freeze({
     sellAnywhere = table.freeze({ service = "InventoryService", name = "SellAnywhere", feature = "sell" }),
     sellFallback = table.freeze({ service = "InventoryService", name = "Sell", feature = "sell" }),
     sellMisc = table.freeze({ service = "InventoryService", name = "SellMisc", feature = "sell" }),
+    partyCreate = table.freeze({ service = "PartyService", name = "CreateParty", feature = "boss" }),
+    partyTier = table.freeze({ service = "PartyService", name = "SetTier", feature = "boss" }),
+    partyActivate = table.freeze({ service = "PartyService", name = "Activate", feature = "boss" }),
+    guildTravel = table.freeze({ service = "GuildService", name = "TravelToIsland", feature = "guildBoss" }),
+    guildLeave = table.freeze({ service = "GuildService", name = "LeaveIsland", feature = "guildBoss" }),
+    guildSummon = table.freeze({ service = "GuildService", name = "SummonBoss", feature = "guildBoss" }),
+    proximityFunctional = table.freeze({ service = "ProximityService", name = "Functionals", feature = "guildBoss" }),
 })
 
 -- เส้นทางสำคัญในแผนที่แต่ละเกาะ (สำหรับตัวตรวจสุขภาพตอนเปิด)
@@ -68,6 +84,7 @@ local PATHS = table.freeze({
         [ISLAND_3] = table.freeze({ base = "Proximity.CreateParty", child = "Golem" }),
         [ISLAND_4] = table.freeze({ base = "Proximity.CreateParty", child = "Asura's Incarnate" }),
     }),
+    guildBossGate = table.freeze({ base = "Proximity.GuildBossGate", prompt = "ProximityPrompt" }),
 })
 
 -- โครงค่าตั้งทั้งหมดของ Store (ทุกฟีเจอร์อ่าน/เขียนผ่าน Store อย่างเดียว)
@@ -79,8 +96,15 @@ local SCHEMA = {
         debugLog = { type = "boolean", default = false },
 
         mining = { type = "boolean", default = false },
-        mode = { type = "string", enum = { "mine", "mob" }, default = "mine" },
+        mode = { type = "string", enum = { "mine", "mob", "boss", "guildBoss" }, default = "mine" },
         noclip = { type = "boolean", default = false },
+        guildBossResumeAt = { type = "number", min = 0, max = 1000000000000, default = 0 },
+
+        bossTier = { type = "number", min = 1, max = 4, default = 1 },
+        bossTravelTimeout = { type = "number", min = 5, max = 180, default = 30 },
+        bossSpawnTimeout = { type = "number", min = 5, max = 120, default = 20 },
+        bossFightTimeout = { type = "number", min = 10, max = 600, default = 120 },
+        bossRetryInterval = { type = "number", min = 10, max = 600, default = 60 },
 
         tweenSpeed = { type = "number", min = 10, max = 150, default = 55 },
         attackSide = { type = "string", enum = { "top", "side", "bottom" }, default = "top" },
@@ -224,43 +248,98 @@ local function healthCheck(timeoutSec)
         end
     end
 
-    -- ตรวจ remote หลัก
-    local coreRemotes = {
-        REMOTES.toolActivated,
-        REMOTES.waypointTeleport,
-        REMOTES.teleportIsland,
-        REMOTES.sellAnywhere,
-    }
-    for i = 1, #coreRemotes do
-        local def = coreRemotes[i]
-        local found = findRemote(def.service, def.name, waitSec)
-        if not found then
-            -- sellAnywhere ขาดยังใช้ Sell / SellMisc สำรองได้ ไม่ปิด sell ทันที
-            local affect = (def == REMOTES.sellAnywhere) and nil or def.feature
-            recordMissing(def.service .. ".RF." .. def.name, affect)
-        end
-    end
-
     local pid = game.PlaceId
-    if CONFIG.target.islandPlaces[pid] then
-        if not findWorkspacePath("Rocks", waitSec) then
-            recordMissing("Workspace.Rocks", "mine")
-        end
+    local isGuildPlace = (pid == CONFIG.target.guildPlaceId)
+    local isIslandPlace = CONFIG.target.islandPlaces[pid] ~= nil
+
+    if isGuildPlace then
+        -- เกาะ Guild ตรวจเฉพาะของที่โหมดตีบอสกิลด์ใช้ ไม่ไปปิด auto sell หรือแท็บเกาะผิดที่
         if not findWorkspacePath("Living", waitSec) then
-            recordMissing("Workspace.Living", "monster")
+            recordMissing("Workspace.Living", "guildBoss")
+        end
+        local gatePath = PATHS.guildBossGate
+        local gateNode = findWorkspacePath(gatePath.base, waitSec)
+        if not gateNode then
+            recordMissing("Workspace." .. gatePath.base, "guildBoss")
+        elseif gatePath.prompt and not gateNode:WaitForChild(gatePath.prompt, waitSec) then
+            recordMissing("Workspace." .. gatePath.base .. "." .. gatePath.prompt, "guildBoss")
+        end
+        local hitDef = REMOTES.toolActivated
+        if not findRemote(hitDef.service, hitDef.name, waitSec) then
+            recordMissing(hitDef.service .. ".RF." .. hitDef.name, "guildBoss")
+        end
+    else
+        -- ตรวจ remote หลักของเกาะ
+        local coreRemotes = {
+            REMOTES.toolActivated,
+            REMOTES.waypointTeleport,
+            REMOTES.teleportIsland,
+            REMOTES.sellAnywhere,
+        }
+        for i = 1, #coreRemotes do
+            local def = coreRemotes[i]
+            local found = findRemote(def.service, def.name, waitSec)
+            if not found then
+                -- sellAnywhere ขาดยังใช้ Sell / SellMisc สำรองได้ ไม่ปิด sell ทันที
+                local affect = (def == REMOTES.sellAnywhere) and nil or def.feature
+                recordMissing(def.service .. ".RF." .. def.name, affect)
+            end
+        end
+
+        if isIslandPlace then
+            if not findWorkspacePath("Rocks", waitSec) then
+                recordMissing("Workspace.Rocks", "mine")
+            end
+            if not findWorkspacePath("Living", waitSec) then
+                recordMissing("Workspace.Living", "monster")
+            end
+
+            -- บอสมีเฉพาะเกาะ 2, 3, 4: ตรวจช่องสร้างห้องกับประตูสร้างห้อง ถ้าหายปิดแค่ฟีเจอร์ boss
+            local gateDef = PATHS.bossGatesByPlace[pid]
+            if gateDef then
+                local partyRemotes = { REMOTES.partyCreate, REMOTES.partyTier, REMOTES.partyActivate }
+                for i = 1, #partyRemotes do
+                    local d = partyRemotes[i]
+                    if not findRemote(d.service, d.name, waitSec) then
+                        recordMissing(d.service .. ".RF." .. d.name, "boss")
+                    end
+                end
+                local gateNode = findWorkspacePath(gateDef.base, waitSec)
+                if not gateNode then
+                    recordMissing("Workspace." .. gateDef.base, "boss")
+                elseif gateDef.child and not gateNode:WaitForChild(gateDef.child, waitSec) then
+                    recordMissing("Workspace." .. gateDef.base .. "." .. gateDef.child, "boss")
+                end
+            end
+        end
+
+        local pads = PATHS.waypointsByPlace[pid]
+        if pads then
+            local wp = findWorkspacePath("Waypoints", 1)
+            if not wp then
+                recordMissing("Workspace.Waypoints", nil)
+            else
+                for i = 1, #pads do
+                    if not wp:FindFirstChild(pads[i]) then
+                        recordMissing("Workspace.Waypoints." .. pads[i], nil)
+                    end
+                end
+            end
         end
     end
 
-    local pads = PATHS.waypointsByPlace[pid]
-    if pads then
-        local wp = findWorkspacePath("Waypoints", 1)
-        if not wp then
-            recordMissing("Workspace.Waypoints", nil)
-        else
-            for i = 1, #pads do
-                if not wp:FindFirstChild(pads[i]) then
-                    recordMissing("Workspace.Waypoints." .. pads[i], nil)
-                end
+    -- remote ของบอสกิลด์มีให้ใช้ทุกแผนที่ที่รองรับ ถ้าหายให้ปิดแค่ฟีเจอร์ guildBoss
+    if isIslandPlace or isGuildPlace then
+        local guildRemotes = {
+            REMOTES.guildTravel,
+            REMOTES.guildLeave,
+            REMOTES.guildSummon,
+            REMOTES.proximityFunctional,
+        }
+        for i = 1, #guildRemotes do
+            local def = guildRemotes[i]
+            if not findRemote(def.service, def.name, waitSec) then
+                recordMissing(def.service .. ".RF." .. def.name, "guildBoss")
             end
         end
     end
@@ -293,6 +372,21 @@ local function isSupportedPlace(pid)
     return false
 end
 
+local function isIslandPlace(pid)
+    pid = pid or game.PlaceId
+    return CONFIG.target.islandPlaces[pid] ~= nil
+end
+
+local function isGuildPlace(pid)
+    pid = pid or game.PlaceId
+    return pid == CONFIG.target.guildPlaceId
+end
+
+local function isGuildBossAvailable(pid)
+    pid = pid or game.PlaceId
+    return isIslandPlace(pid) or isGuildPlace(pid)
+end
+
 return {
     name = "The Forge",
     gameKey = CONFIG.target.gameKey,
@@ -302,6 +396,9 @@ return {
     remotes = REMOTES,
     paths = PATHS,
     isSupportedPlace = isSupportedPlace,
+    isIslandPlace = isIslandPlace,
+    isGuildPlace = isGuildPlace,
+    isGuildBossAvailable = isGuildBossAvailable,
     findRemote = findRemote,
     invokeWithTimeout = invokeWithTimeout,
     healthCheck = healthCheck,

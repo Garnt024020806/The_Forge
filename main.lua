@@ -3,7 +3,7 @@ local USER = "Garnt024020806"
 local REPO = "The_Forge"
 local BRANCH = "beta"
 local BASE = string.format("https://raw.githubusercontent.com/%s/%s/%s/", USER, REPO, BRANCH)
-local VERSION = "1.0.4"
+local VERSION = "1.0.8"
 
 -- กันรันซ้อน: เจอตัวเก่ารันอยู่ให้เก็บกวาดครบก่อนเริ่มใหม่
 local GLOBAL_KEY = "_g_forge_hub_rt"
@@ -208,6 +208,20 @@ local okBoot, errBoot = pcall(function()
 
     -- โหลด config ให้เสร็จก่อนผูก UI และฟีเจอร์
     config.load()
+    -- จำสถานะข้ามแผนที่: มาถึงเกาะ Guild ตามเวลาที่รอไว้ให้เริ่มตีบอสต่อทันที ถ้าเลยเวลาหรืออยู่ที่อื่นให้ล้างทิ้ง
+    local pendingGuildAt = tonumber(store:get("guildBossResumeAt")) or 0
+    if pendingGuildAt > 0 then
+        if theForge.isGuildPlace(game.PlaceId) and os.time() <= pendingGuildAt then
+            store:set("mode", "guildBoss", true)
+            store:set("mining", true, true)
+        else
+            store:set("guildBossResumeAt", 0, true)
+            config.saveNow()
+        end
+    end
+    if theForge.isGuildPlace(game.PlaceId) and store:get("mode") ~= "guildBoss" then
+        store:set("mode", "guildBoss", true)
+    end
     log:setDebug(store:get("debugLog") == true)
     config.startAutoSave()
     addCleanup(function() config.stop() end)
@@ -233,6 +247,7 @@ local okBoot, errBoot = pcall(function()
         lang = lang,
         log = log,
         compat = compat,
+        config = config,
         gameDef = theForge,
         data = forgeData,
         hooks = hooks,
@@ -262,11 +277,15 @@ local okBoot, errBoot = pcall(function()
 
     local MonsterMod = loadModule("modules/features/monster.lua")
     local MineMod = loadModule("modules/features/mine.lua")
+    local BossMod = loadModule("modules/features/boss.lua")
+    local GuildBossMod = loadModule("modules/features/guild_boss.lua")
     local SellMod = loadModule("modules/features/sell.lua")
     local TeleportMod = loadModule("modules/features/teleport.lua")
 
     local monsterApi = MonsterMod.create(ctx)
     local mineApi = MineMod.create(monsterApi, forgeData)
+    local bossApi = BossMod.create(forgeData)
+    local guildApi = GuildBossMod.create(forgeData, BossMod.utils)
     local sellApi = SellMod.create(mineApi, forgeData)
     local tpApi = TeleportMod.create(ctx, forgeData)
 
@@ -274,27 +293,71 @@ local okBoot, errBoot = pcall(function()
 
     local recMine = featMgr.register(mineApi)
     local recMob = featMgr.register(monsterApi)
+    local recBoss = featMgr.register(bossApi)
+    local recGuild = featMgr.register(guildApi)
     featMgr.register(sellApi)
 
-    -- คุมเปิด/ปิด mine กับ monster ตาม mining + mode ไม่ให้ 2 ลูปชนกัน
+    -- คุมเปิด/ปิด mine / monster / boss / guild boss ตาม mining + mode ให้มีลูปเดียวทำงาน
     local function syncFarmMode()
         if not store:get("mining") then
             recMine.stop()
             recMob.stop()
+            recBoss.stop()
+            recGuild.stop()
             setStatus(lang.T("statusIdle"))
             return
         end
-        if store:get("mode") == "mob" then
+        local mode = store:get("mode")
+        if mode == "guildBoss" then
             recMine.stop()
+            recMob.stop()
+            recBoss.stop()
+            if not theForge.isGuildBossAvailable(game.PlaceId) then
+                recGuild.stop()
+                setStatus(lang.T("guildUnsupported"))
+                return
+            end
+            movement.setAbort(false)
+            local okStart = recGuild.start()
+            if not okStart then
+                setStatus(lang.T("guildPaused"))
+            end
+        elseif mode == "boss" then
+            recGuild.stop()
+            recMine.stop()
+            recMob.stop()
+            if not (forgeData.BOSSES and forgeData.BOSSES[game.PlaceId]) then
+                recBoss.stop()
+                setStatus(lang.T("bossUnsupported"))
+                return
+            end
+            movement.setAbort(false)
+            local okStart = recBoss.start()
+            if not okStart then
+                setStatus(lang.T("bossPaused"))
+            end
+        elseif mode == "mob" then
+            recGuild.stop()
+            recBoss.stop()
+            recMine.stop()
+            movement.setAbort(false)
             recMob.start()
         else
+            recGuild.stop()
+            recBoss.stop()
             recMob.stop()
+            movement.setAbort(false)
             recMine.start()
         end
     end
 
-    addCleanup(store:subscribe("mining", syncFarmMode))
-    addCleanup(store:subscribe("mode", syncFarmMode))
+    -- รอตรวจสุขภาพเสร็จก่อนค่อยเริ่มฟาร์มครั้งแรก
+    local healthReady = false
+    local function onFarmChange()
+        if healthReady then syncFarmMode() end
+    end
+    addCleanup(store:subscribe("mining", onFarmChange))
+    addCleanup(store:subscribe("mode", onFarmChange))
 
     bootUi.set(85, "Building UI...")
     local ui = UiMod.new({
@@ -319,10 +382,26 @@ local okBoot, errBoot = pcall(function()
     statusBox = tHome.infoBox(lang.T("statusIdle"))
 
     tHome.toggle("btnStart", "mining")
-    tHome.choice("lblMode", "mode", {
+    local modeChoices = {
         { value = "mine", labelKey = "modeMine" },
         { value = "mob", labelKey = "modeMob" },
-    })
+        { value = "boss", labelKey = "modeBoss" },
+    }
+    if theForge.isGuildBossAvailable(game.PlaceId) then
+        if theForge.isGuildPlace(game.PlaceId) then
+            modeChoices = {
+                { value = "guildBoss", labelKey = "modeGuildBoss" },
+            }
+        else
+            modeChoices = {
+                { value = "mine", labelKey = "modeMine" },
+                { value = "mob", labelKey = "modeMob" },
+                { value = "boss", labelKey = "modeBoss" },
+                { value = "guildBoss", labelKey = "modeGuildBoss" },
+            }
+        end
+    end
+    tHome.choice("lblMode", "mode", modeChoices)
     tHome.choice("lblLanguage", "lang", {
         { value = "EN", label = "English" },
         { value = "TH", label = "ไทย" },
@@ -330,8 +409,8 @@ local okBoot, errBoot = pcall(function()
     tHome.toggle("lblDryRun", "dryRun")
     tHome.label("lblDryRunDesc")
 
-    -- แท็บ 2: ขุดหิน (แสดงเมื่ออยู่แมพ The Forge)
-    if supported then
+    -- แท็บเฉพาะเกาะ 1-4 (ไม่แสดงบนเกาะ Guild)
+    if theForge.isIslandPlace(game.PlaceId) then
         local tMine = ui.createTab("mine", "tabMine")
         local zonePick = tMine.multiSelect("lblZones", "areas", mineApi.collectZones)
         local orePick = tMine.multiSelect("lblOres", "ores", mineApi.collectOres)
@@ -358,7 +437,27 @@ local okBoot, errBoot = pcall(function()
         tMob.numberInput("lblMobRange", "monsterRange", 5, 120)
         tMob.numberInput("lblMobTimeout", "monsterTimeout", 5, 120)
 
-        -- แท็บ 4: ขายของ
+        -- แท็บ 4: ตีบอส (แสดงเฉพาะเกาะ 2, 3, 4 ที่มีข้อมูลบอส)
+        local bossDef = forgeData.BOSSES and forgeData.BOSSES[game.PlaceId]
+        if bossDef then
+            local tBoss = ui.createTab("boss", "tabBoss")
+            local bossStatusBox = tBoss.infoBox(
+                lang.T("bossInfoTitle", bossDef.name) .. "\n" .. lang.T("bossInfoFlow") .. "\n" .. lang.T("bossInfoStart")
+            )
+            bossApi.setStatusCallback(bossStatusBox.setText)
+            tBoss.choice("lblBossTier", "bossTier", {
+                { value = 1, labelKey = "bossTier1" },
+                { value = 2, labelKey = "bossTier2" },
+                { value = 3, labelKey = "bossTier3" },
+                { value = 4, labelKey = "bossTier4" },
+            })
+            tBoss.numberInput("lblBossTravelTimeout", "bossTravelTimeout", 5, 180)
+            tBoss.numberInput("lblBossSpawnTimeout", "bossSpawnTimeout", 5, 120)
+            tBoss.numberInput("lblBossFightTimeout", "bossFightTimeout", 10, 600)
+            tBoss.numberInput("lblBossRetryInterval", "bossRetryInterval", 10, 600)
+        end
+
+        -- แท็บ 5: ขายของ
         local tSell = ui.createTab("sell", "tabSell")
         local sellStatusBox = tSell.infoBox(lang.T("sellIdle"))
         sellApi.setStatusCallback(sellStatusBox.setText)
@@ -385,6 +484,21 @@ local okBoot, errBoot = pcall(function()
             local wp = forgeData.WAYPOINTS[i]
             tTp.button(wp.key, function() tpApi.teleportWaypoint(wp.dest) end)
         end
+    end
+
+    -- แท็บตีบอสกิลด์ (แสดงทั้งเกาะ 1-4 และเกาะ Guild)
+    if theForge.isGuildBossAvailable(game.PlaceId) then
+        local tGuild = ui.createTab("guildBoss", "tabGuildBoss")
+        local guildStatusBox = tGuild.infoBox(
+            lang.T("guildInfoTitle", forgeData.GUILD_BOSS.baseName) .. "\n"
+            .. lang.T("guildInfoFlow") .. "\n"
+            .. lang.T("guildInfoStart")
+        )
+        guildApi.setStatusCallback(guildStatusBox.setText)
+        tGuild.numberInput("lblBossTravelTimeout", "bossTravelTimeout", 5, 180)
+        tGuild.numberInput("lblBossSpawnTimeout", "bossSpawnTimeout", 5, 120)
+        tGuild.numberInput("lblBossFightTimeout", "bossFightTimeout", 10, 600)
+        tGuild.numberInput("lblBossRetryInterval", "bossRetryInterval", 10, 600)
     end
 
     -- แท็บ 6: ตั้งค่า
@@ -467,9 +581,13 @@ local okBoot, errBoot = pcall(function()
                 end
                 healthBox.setText(table.concat(lines, "\n"))
             end
+            healthReady = true
+            syncFarmMode()
         end)
     else
         runDoctorUi()
+        healthReady = true
+        syncFarmMode()
     end
 
     -- เช็คเวอร์ชันล่าสุดจาก GitHub แบบไม่บล็อกการเปิดสคริปต์

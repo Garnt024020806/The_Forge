@@ -31,6 +31,7 @@ function Movement.new(ctx)
     local critFn = nil
     local tweenLock = 0
     local combatActive = false
+    local activeHitThread = nil
     local regenActive = false
     local regenGoal = nil
     local regenLastPos = nil
@@ -68,6 +69,18 @@ function Movement.new(ctx)
 
     local function markProgress()
         lastProgress = os.clock()
+    end
+
+    -- ยกเลิกการตีที่ค้างอยู่ (ใช้ตอนปิดฟีเจอร์หรือเปลี่ยนขั้น) แล้วคืนค่าล็อกการบิน
+    local function cancelCombat()
+        local th = activeHitThread
+        activeHitThread = nil
+        if th and th ~= coroutine.running() then
+            pcall(task.cancel, th)
+        end
+        combatActive = false
+        critFn = nil
+        tweenLock = 0
     end
 
     local function releaseHover()
@@ -345,7 +358,8 @@ function Movement.new(ctx)
         end
 
         local hitting = true
-        local hitThread = task.spawn(function()
+        local hitThread
+        hitThread = task.spawn(function()
             while hitting and alive and shouldContinue() do
                 if isExternalBusy() then
                     RunService.Heartbeat:Wait()
@@ -359,7 +373,9 @@ function Movement.new(ctx)
                 end
             end
             hitting = false
+            if activeHitThread == hitThread then activeHitThread = nil end
         end)
+        activeHitThread = hitThread
 
         local t0 = os.clock()
         while alive and shouldContinue() and hoverCF and isTargetAlive() and (os.clock() - t0) < timeout do
@@ -370,9 +386,7 @@ function Movement.new(ctx)
 
         local timedOut = isTargetAlive() and (os.clock() - t0) >= (timeout - 0.5)
         hitting = false
-        pcall(task.cancel, hitThread)
-        combatActive = false
-        critFn = nil
+        cancelCombat()
         if not opts.keepHover then releaseHover() end
         return not isTargetAlive(), timedOut
     end
@@ -513,6 +527,7 @@ function Movement.new(ctx)
         pcall(task.cancel, regenThread)
         pcall(function() RunService:UnbindFromRenderStep(RENDER_STEP_NAME) end)
         if charConn then charConn:Disconnect(); charConn = nil end
+        cancelCombat()
         releaseHover()
     end
 
@@ -536,6 +551,7 @@ function Movement.new(ctx)
         heldToolMatches = heldToolMatches,
         doToolHit = doToolHit,
         combatAttack = combatAttack,
+        cancelCombat = cancelCombat,
         isExternalBusy = isExternalBusy,
         registerBusyCheck = function(fn) busyChecks[#busyChecks + 1] = fn end,
         markProgress = markProgress,

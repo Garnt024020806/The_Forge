@@ -18,6 +18,17 @@ function Monster.create(shared)
         return base ~= "" and base or tostring(name)
     end
 
+    -- ชื่อตัวโจมตีที่ฆ่าไม่ตาย (Dummy / DPS_Dummy และชื่อที่ต่างแค่ตัวพิมพ์หรือช่องว่าง)
+    local IGNORED_MOB_KEYS = {
+        dummy = true,
+        dpsdummy = true,
+    }
+
+    local function mobKey(name)
+        local key = tostring(mobBaseName(name)):lower()
+        return (key:gsub("[%s_%-]", ""))
+    end
+
     local function listToLookup(list)
         local map = {}
         if type(list) == "table" then
@@ -52,7 +63,7 @@ function Monster.create(shared)
 
     local function isMonster(m, playerNames)
         return (m:IsA("Model") or m:IsA("BasePart"))
-            and m.Name ~= "DPS Dummy"
+            and not IGNORED_MOB_KEYS[mobKey(m.Name)]
             and not (playerNames and playerNames[m.Name])
             and Players:GetPlayerFromCharacter(m) == nil
             and monsterAlive(m)
