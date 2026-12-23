@@ -43,8 +43,7 @@ function Teleport.create(ctx, data)
         local queued = false
         local url = tostring(ctx.store:get("loaderUrl") or ""):gsub("^%s+", ""):gsub("%s+$", "")
         if url ~= "" then
-            local safe = url:gsub("\\", "\\\\"):gsub('"', '\\"')
-            queued = ctx.compat.queueOnTeleport(string.format('loadstring(game:HttpGet("%s"))()', safe))
+            queued = ctx.compat.queueOnTeleport(ctx.compat.buildLoaderCode(url))
         end
 
         local timeout = ctx.store:get("waypointTimeout") or 8

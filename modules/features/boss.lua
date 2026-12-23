@@ -233,6 +233,14 @@ function Boss.create(data)
             return math.max(1, math.floor(tonumber(store:get("bossRetryInterval")) or 60))
         end
 
+        -- บอสเกาะ 2-4 รีคูลดาวน์ทุก 10 นาทีตามนาฬิกา เช่น ตีตอน 17:05 จะได้ตีใหม่ตอน 17:10
+        local function clockCooldownSec()
+            local minutes = math.max(1, math.floor(tonumber(tuning.bossCooldownMinutes) or 10))
+            local period = minutes * 60
+            -- บวก 1 วิ กันส่งคำสั่งก่อนเวลาเซิร์ฟเวอร์รีเซ็ตเล็กน้อย
+            return period - (os.time() % period) + 1
+        end
+
         local function releaseAll()
             if not mv then return end
             mv.cancelCombat()
@@ -266,6 +274,17 @@ function Boss.create(data)
             state = "COOLDOWN"
             ctx.log:warn("boss", event, { boss = def.name, reason = tostring(reason) })
             emitStatus(ctx, statusKey, ...)
+        end
+
+        -- รอคูลดาวน์บอสตามรอบนาฬิกา ใช้ตอนสร้างห้องไม่ผ่านเพราะเพิ่งตีบอสไปแล้ว
+        local function enterClockCooldown(event, reason, statusKey)
+            releaseAll()
+            resetRound()
+            local sec = clockCooldownSec()
+            retryAt = os.clock() + sec
+            state = "COOLDOWN"
+            ctx.log:warn("boss", event, { boss = def.name, reason = tostring(reason), waitSec = sec })
+            emitStatus(ctx, statusKey, sec)
         end
 
         -- สแกนเสาโล่แบบจำกัดความถี่ (กัน GetDescendants ในเส้นทางที่ถูกเรียกถี่)
@@ -493,7 +512,7 @@ function Boss.create(data)
                     releaseAll(); resetRound(); state = "WAIT_CHAR"; return
                 end
                 if not accepted then
-                    enterCooldown("create_party_failed", "CreateParty did not return true", "bossStatusCreateFail", retrySec())
+                    enterClockCooldown("create_party_failed", "CreateParty did not return true", "bossStatusCreateFail")
                     return
                 end
                 ctx.log:info("boss", "party_created", { boss = def.name })
@@ -605,7 +624,7 @@ function Boss.create(data)
                 local humBoss = targetHumanoid
                 if humBoss and humBoss.Health <= 0 then
                     ctx.log:info("boss", "boss_dead", { boss = def.name })
-                    local sec = retrySec()
+                    local sec = clockCooldownSec()
                     releaseAll()
                     resetRound()
                     retryAt = os.clock() + sec
@@ -615,7 +634,7 @@ function Boss.create(data)
                 end
                 if not targetBoss:IsDescendantOf(workspace) then
                     ctx.log:warn("boss", "boss_despawned", { boss = def.name })
-                    local sec = retrySec()
+                    local sec = clockCooldownSec()
                     releaseAll()
                     resetRound()
                     retryAt = os.clock() + sec

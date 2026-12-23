@@ -3,7 +3,7 @@ local USER = "Garnt024020806"
 local REPO = "The_Forge"
 local BRANCH = "beta"
 local BASE = string.format("https://raw.githubusercontent.com/%s/%s/%s/", USER, REPO, BRANCH)
-local VERSION = "1.0.8"
+local VERSION = "1.0.10"
 
 -- กันรันซ้อน: เจอตัวเก่ารันอยู่ให้เก็บกวาดครบก่อนเริ่มใหม่
 local GLOBAL_KEY = "_g_forge_hub_rt"
@@ -122,16 +122,68 @@ end
 
 local bootUi = createBootUi()
 
+-- บาง executor เช่น Aether ให้ game:HttpGet คืนเป็น Instance ไม่ใช่ข้อความ
+-- ฟังก์ชันนี้ดึงข้อความจาก URL ให้ได้ไม่ว่า executor จะคืนเป็นแบบไหน
+local function pickFn(...)
+    for i = 1, select("#", ...) do
+        local fn = select(i, ...)
+        if type(fn) == "function" then return fn end
+    end
+    return nil
+end
+
+local function readInstanceText(v)
+    if type(typeof) ~= "function" or typeof(v) ~= "Instance" then return nil end
+    local okVal, val = pcall(function() return v.Value end)
+    if okVal and type(val) == "string" then return val end
+    local okTxt, txt = pcall(function() return v.Text end)
+    if okTxt and type(txt) == "string" then return txt end
+    return nil
+end
+
+local function fetchText(url)
+    -- 1) game:HttpGet (คืน string หรือ Instance)
+    if type(game.HttpGet) == "function" then
+        local ok, res = pcall(function() return game:HttpGet(url) end)
+        if ok then
+            if type(res) == "string" then return res end
+            local txt = readInstanceText(res)
+            if txt then return txt end
+        end
+    end
+    -- 2) game:HttpGetAsync
+    if type(game.HttpGetAsync) == "function" then
+        local ok, res = pcall(function() return game:HttpGetAsync(url) end)
+        if ok and type(res) == "string" then return res end
+    end
+    -- 3) request / http_request / http.request
+    local httpTbl = genv.http or _G.http
+    local reqFn = pickFn(
+        genv.request or _G.request,
+        genv.http_request or _G.http_request,
+        type(httpTbl) == "table" and httpTbl.request or nil
+    )
+    if reqFn then
+        local ok, res = pcall(reqFn, { Url = url, Method = "GET" })
+        if ok then
+            if type(res) == "string" then return res end
+            if type(res) == "table" then
+                local body = res.Body or res.body
+                if type(body) == "string" then return body end
+            end
+        end
+    end
+    return nil
+end
+
 -- ตัวโหลดโมดูลพร้อมแคชต่อ path ไม่ดึงซ้ำ
 local moduleCache = {}
 local function loadModule(path)
     if moduleCache[path] ~= nil then
         return moduleCache[path]
     end
-    local okGet, src = pcall(function()
-        return game:HttpGet(BASE .. path)
-    end)
-    if not okGet or type(src) ~= "string" or src == "" then
+    local src = fetchText(BASE .. path)
+    if type(src) ~= "string" or src == "" then
         error("Could not download module: " .. tostring(path), 0)
     end
     local chunk, compileErr = loadstring(src)
@@ -216,6 +268,17 @@ local okBoot, errBoot = pcall(function()
             store:set("mining", true, true)
         else
             store:set("guildBossResumeAt", 0, true)
+            config.saveNow()
+        end
+    end
+    -- หลังตีบอสกิลด์จบแล้วกลับเกาะ ตัวรันที่โหลดใหม่จะรอคูลดาวน์ 6 ชม. ต่อเองโดยไม่ต้องกดเริ่มใหม่
+    local guildCooldownUntil = tonumber(store:get("guildBossCooldownUntil")) or 0
+    if guildCooldownUntil > 0 then
+        if guildCooldownUntil > os.time() and theForge.isIslandPlace(game.PlaceId) then
+            store:set("mode", "guildBoss", true)
+            store:set("mining", true, true)
+        elseif guildCooldownUntil <= os.time() then
+            store:set("guildBossCooldownUntil", 0, true)
             config.saveNow()
         end
     end
@@ -593,10 +656,8 @@ local okBoot, errBoot = pcall(function()
     -- เช็คเวอร์ชันล่าสุดจาก GitHub แบบไม่บล็อกการเปิดสคริปต์
     task.spawn(function()
         if USER == "YOUR_USER" or REPO == "YOUR_REPO" then return end
-        local okReq, body = pcall(function()
-            return game:HttpGet(BASE .. "main.lua")
-        end)
-        if not okReq or type(body) ~= "string" then return end
+        local body = fetchText(BASE .. "main.lua")
+        if type(body) ~= "string" then return end
         local remoteVer = body:match('local%s+VERSION%s*=%s*"([^"]+)"')
         if remoteVer and remoteVer ~= VERSION and runtime.alive then
             updateBanner.setText(lang.T("updateAvailable", remoteVer, VERSION))

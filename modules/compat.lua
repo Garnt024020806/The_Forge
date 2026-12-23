@@ -141,6 +141,54 @@ function Compat.detect(env)
         return ok, ok and nil or "queue_failed"
     end
 
+    -- สร้างโค้ดสำหรับ queue_on_teleport: ตอนย้ายเกาะต้องดึงข้อความเองจาก URL
+    -- รองรับทั้ง game:HttpGet ที่คืนเป็นข้อความ และที่คืนเป็น Instance (เช่น Aether)
+    function instance.buildLoaderCode(url)
+        local safe = tostring(url or ""):gsub("\\", "\\\\"):gsub('"', '\\"')
+        return string.format([[
+local u = "%s"
+local function pick(...)
+    local n = select("#", ...)
+    for i = 1, n do
+        local v = select(i, ...)
+        if type(v) == "function" then return v end
+    end
+end
+local s = nil
+if type(game.HttpGet) == "function" then
+    local ok, r = pcall(function() return game.HttpGet(game, u) end)
+    if ok then
+        if type(r) == "string" then
+            s = r
+        elseif type(typeof) == "function" and typeof(r) == "Instance" then
+            local okV, v = pcall(function() return r.Value end)
+            if okV and type(v) == "string" then s = v end
+        end
+    end
+end
+if type(s) ~= "string" or s == "" then
+    local h = (type(getgenv) == "function" and getgenv()) or _G
+    local ht = h.http or http
+    local f = pick(h.request, h.http_request, type(ht) == "table" and ht.request or nil, request, http_request)
+    if f then
+        local ok, r = pcall(f, { Url = u, Method = "GET" })
+        if ok then
+            if type(r) == "string" then
+                s = r
+            elseif type(r) == "table" then
+                local b = r.Body or r.body
+                if type(b) == "string" then s = b end
+            end
+        end
+    end
+end
+if type(s) == "string" and s ~= "" then
+    local chunk = loadstring(s)
+    if chunk then chunk() end
+end
+]], safe)
+    end
+
     function instance.hasRequired(reqList)
         if type(reqList) ~= "table" then return true, nil end
         local lacked = {}

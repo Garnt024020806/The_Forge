@@ -65,9 +65,19 @@ function GuildBoss.create(data, utils)
         local spawnedSnapshot = nil
         local needSetupLogged = false
         local leaveErrorLogged = false
+        local leaveQueued = false
 
         local function retrySec()
             return math.max(1, math.floor(tonumber(store:get("bossRetryInterval")) or 60))
+        end
+
+        -- บอสกิลด์พัก 6 ชั่วโมงต่อรอบหลังกลับจากเกาะ
+        local function guildCooldownSec()
+            return math.max(1, math.floor(tonumber(tuning.guildBossCooldownHours) or 6)) * 3600
+        end
+
+        local function minutesLeft(sec)
+            return math.max(1, math.ceil(sec / 60))
         end
 
         local function releaseAll()
@@ -99,6 +109,7 @@ function GuildBoss.create(data, utils)
             nextLeaveAt = 0
             needSetupLogged = false
             leaveErrorLogged = false
+            leaveQueued = false
         end
 
         local function enterCooldown(event, reason, statusKey, ...)
@@ -108,6 +119,18 @@ function GuildBoss.create(data, utils)
             state = "COOLDOWN"
             ctx.log:warn("guildBoss", event, { reason = tostring(reason) })
             emitStatus(ctx, statusKey, ...)
+        end
+
+        -- สคริปต์ที่เพิ่งโหลดกลับมาหลังกลับจากเกาะให้รอคูลดาวน์ต่อจากรอบก่อน
+        local savedUntil = tonumber(store:get("guildBossCooldownUntil")) or 0
+        local nowEpoch = os.time()
+        if savedUntil > nowEpoch then
+            local left = savedUntil - nowEpoch
+            retryAt = os.clock() + left
+            state = "COOLDOWN"
+            emitStatus(ctx, "guildStatusDone", minutesLeft(left))
+        elseif savedUntil > 0 then
+            store:set("guildBossCooldownUntil", 0, true)
         end
 
         activeCleanup = function()
@@ -207,6 +230,10 @@ function GuildBoss.create(data, utils)
 
             if state == "COOLDOWN" then
                 if os.clock() >= retryAt then
+                    if (tonumber(store:get("guildBossCooldownUntil")) or 0) > 0 then
+                        store:set("guildBossCooldownUntil", 0, true)
+                        if config and config.saveNow then pcall(config.saveNow) end
+                    end
                     resetRound()
                     state = "WAIT_CHAR"
                 end
@@ -324,8 +351,7 @@ function GuildBoss.create(data, utils)
                         return
                     end
                 end
-                local safe = url:gsub("\\", "\\\\"):gsub('"', '\\"')
-                local queued = ctx.compat.queueOnTeleport(string.format('loadstring(game:HttpGet("%s"))()', safe))
+                local queued = ctx.compat.queueOnTeleport(ctx.compat.buildLoaderCode(url))
                 if not queued then
                     clearPending(true)
                     emitStatus(ctx, "guildStatusNeedSetup")
@@ -626,6 +652,14 @@ function GuildBoss.create(data, utils)
                 end
                 emitStatus(ctx, "guildStatusLeave")
                 ctx.log:logDecision("guildBoss", "guild_boss", "leave", "จะกลับจากเกาะ Guild")
+                if not leaveQueued then
+                    leaveQueued = true
+                    local url = tostring(store:get("loaderUrl") or ""):gsub("^%s+", ""):gsub("%s+$", "")
+                    local canQueue = ctx.compat.api and type(ctx.compat.api.queueTeleport) == "function"
+                    if url ~= "" and canQueue then
+                        ctx.compat.queueOnTeleport(ctx.compat.buildLoaderCode(url))
+                    end
+                end
                 local ok, res = ctx.gameDef.invokeWithTimeout(
                     remote,
                     tuning.bossRemoteTimeout or 5,
@@ -634,9 +668,12 @@ function GuildBoss.create(data, utils)
                 if not ctx.isCurrent(gen) then return end
                 if ok and isOkReply(res) then
                     ctx.log:info("guildBoss", "leave_accepted", {})
-                    emitStatus(ctx, "guildStatusDone")
-                    state = "DONE"
-                    store:set("mining", false)
+                    local cooldown = guildCooldownSec()
+                    store:set("guildBossCooldownUntil", os.time() + cooldown, true)
+                    if config and config.saveNow then pcall(config.saveNow) end
+                    retryAt = os.clock() + cooldown
+                    state = "COOLDOWN"
+                    emitStatus(ctx, "guildStatusDone", minutesLeft(cooldown))
                     return
                 end
                 emitStatus(ctx, "guildStatusLeaveFail")
@@ -669,6 +706,8 @@ function GuildBoss.create(data, utils)
                 targetPart = nil
                 targetHumanoid = nil
             elseif state == "LEAVE" then
+                roundChar = nil
+            elseif state == "COOLDOWN" then
                 roundChar = nil
             else
                 resetRound()

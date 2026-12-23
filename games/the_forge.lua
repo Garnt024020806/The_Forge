@@ -41,6 +41,8 @@ local CONFIG = table.freeze({
         bossGateHeight = 3,
         bossStepInterval = 0.2,
         bossRemoteTimeout = 5,
+        bossCooldownMinutes = 10,
+        guildBossCooldownHours = 6,
         guildConfirmDelay = 0.5,
         guildPendingSec = 180,
         guildLeaveRetrySec = 3,
@@ -99,6 +101,7 @@ local SCHEMA = {
         mode = { type = "string", enum = { "mine", "mob", "boss", "guildBoss" }, default = "mine" },
         noclip = { type = "boolean", default = false },
         guildBossResumeAt = { type = "number", min = 0, max = 1000000000000, default = 0 },
+        guildBossCooldownUntil = { type = "number", min = 0, max = 1000000000000, default = 0 },
 
         bossTier = { type = "number", min = 1, max = 4, default = 1 },
         bossTravelTimeout = { type = "number", min = 5, max = 180, default = 30 },
